@@ -46,6 +46,7 @@ type Data = {
   pairs: Record<string, { code: string; ownerId?: number; token?: string; expires: number }>
   customers: Record<string, number> // plain-bot customer chat -> ownerId
   oauth: Record<string, number> // OAuth state nonce -> ownerId
+  sessions: Record<string, { ownerId: number; expires: number; login?: boolean }> // dashboard: one-time login tokens and signed-in sessions
   offset: number // Telegram getUpdates offset
 }
 
@@ -56,11 +57,12 @@ function load(): Data {
   try {
     return JSON.parse(readFileSync(FILE, 'utf8'))
   } catch {
-    return { biz: {}, reqs: [], appts: [], devices: {}, pairs: {}, customers: {}, oauth: {}, offset: 0 }
+    return { biz: {}, reqs: [], appts: [], devices: {}, pairs: {}, customers: {}, oauth: {}, sessions: {}, offset: 0 }
   }
 }
 
 export const db = load()
+db.sessions ??= {} // stores written before the dashboard existed
 
 export function save() {
   mkdirSync('data', { recursive: true })

@@ -1,5 +1,6 @@
 // npm run demo: writes sample data to data/demo.json and starts a server on :8788 that
 // never touches Telegram. Open the app with ?api=http://127.0.0.1:8788&token=demo
+// and the dashboard with /admin?login=demo (works once per run).
 import { writeFileSync, mkdirSync } from 'node:fs'
 import { freeSlots, guessIntent, parseWhen, type Hours } from './time.ts'
 
@@ -53,6 +54,7 @@ const data = {
   pairs: {},
   customers: {},
   oauth: {},
+  sessions: { demo: { ownerId, expires: now + 24 * 60 * MIN, login: true } },
   offset: 0,
 }
 

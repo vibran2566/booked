@@ -1,0 +1,266 @@
+// Owner dashboard at /admin: business settings, the schedule and blocked time.
+// The owner signs in with a one-time link the bot sends for /admin; after that a
+// cookie session, scoped to their own business.
+import http from 'node:http'
+import { readFile } from 'node:fs/promises'
+import { networkInterfaces } from 'node:os'
+import { db, save, id, type Biz, type Appt } from './store.ts'
+import { candidates, midnight, nextDays, spoken, type Interval } from './time.ts'
+import { googleInsert, googleMove, googleDelete } from './google.ts'
+
+// What the dashboard borrows from main.ts (calendar lookup, Telegram, the undo window).
+type Deps = {
+  busyTimes: (biz: Biz, from: number, to: number, skipAppt?: string) => Promise<Interval[]>
+  send: (biz: Biz, chatId: number, via: Appt['via'], text: string) => Promise<unknown>
+  hold: (ownerId: number, label: string, reqId: string | undefined, run: () => Promise<string>) => { id: string; label: string; sendAt: number }
+  undo: (ownerId: number, pendingId: string) => string
+  notices: Map<number, { text: string; at: number }>
+}
+
+const MIN = 60_000
+const LOGIN_MS = 10 * MIN
+const SESSION_MS = 30 * 24 * 60 * MIN
+
+// The phone is usually on the same Wi-Fi, so a private LAN address beats e.g. Tailscale's 100.x.
+const ips = () => Object.values(networkInterfaces()).flat().flatMap(i => (i && i.family === 'IPv4' && !i.internal ? [i.address] : []))
+const lanIp = () => ips().find(a => /^(192\.168|10|172\.(1[6-9]|2\d|3[01]))\./.test(a)) ?? ips()[0] ?? 'localhost'
+const base = () => process.env.PUBLIC_URL?.replace(/\/$/, '') ?? `http://${lanIp()}:${process.env.PORT ?? 8787}`
+
+export function loginLink(ownerId: number): string {
+  const now = Date.now()
+  for (const [k, s] of Object.entries(db.sessions)) if (s.expires < now) delete db.sessions[k]
+  const token = crypto.randomUUID()
+  db.sessions[token] = { ownerId, expires: now + LOGIN_MS, login: true }
+  save()
+  return `${base()}/admin?login=${token}`
+}
+
+const json = (res: http.ServerResponse, status: number, body: unknown) => {
+  res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(body))
+}
+const fail = (status: number, message: string) => Object.assign(new Error(message), { status })
+
+async function readBody(req: http.IncomingMessage): Promise<any> {
+  let s = ''
+  for await (const chunk of req) {
+    s += chunk
+    if (s.length > 10_000) throw fail(413, 'Body too large')
+  }
+  try {
+    return s ? JSON.parse(s) : {}
+  } catch {
+    throw fail(400, 'Bad JSON')
+  }
+}
+
+const int = (v: unknown, min: number, max: number, what: string): number => {
+  if (!Number.isInteger(v) || (v as number) < min || (v as number) > max) throw fail(400, `Check the ${what}`)
+  return v as number
+}
+const str = (v: unknown, max: number, what: string): string => {
+  const s = typeof v === 'string' ? v.trim() : ''
+  if (!s || s.length > max) throw fail(400, `Check the ${what}`)
+  return s
+}
+
+// A start time from a business-local day (its midnight, as the dashboard got it) and minutes into it.
+function startAt(day: unknown, min: unknown): number {
+  if (!Number.isInteger(day) || midnight(day as number) !== day) throw fail(400, 'Bad day')
+  return new Date(day as number).setHours(0, int(min, 0, 24 * 60 - 1, 'time'), 0, 0)
+}
+
+const minuteOfDay = (t: number) => new Date(t).getHours() * 60 + new Date(t).getMinutes()
+
+// Opening hours as seven entries, Sunday first: null on days off.
+const week = (biz: Biz) =>
+  Array.from({ length: 7 }, (_, d) => (biz.hours.days.includes(d) ? biz.hours.byDay?.[d] ?? { open: biz.hours.open, close: biz.hours.close } : null))
+
+function cookieSession(req: http.IncomingMessage) {
+  const sid = req.headers.cookie?.match(/(?:^|;\s*)booked_admin=([\w-]+)/)?.[1] ?? ''
+  const s = Object.hasOwn(db.sessions, sid) ? db.sessions[sid] : undefined
+  return s && !s.login && s.expires > Date.now() && db.biz[s.ownerId] ? { sid, ownerId: s.ownerId } : undefined
+}
+
+const cookie = (sid: string, maxAge: number) =>
+  `booked_admin=${sid}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${base().startsWith('https:') ? '; Secure' : ''}`
+
+export async function admin(req: http.IncomingMessage, res: http.ServerResponse, url: URL, deps: Deps) {
+  res.removeHeader('Access-Control-Allow-Origin') // cookie-signed routes are for this page only, never other sites
+  try {
+    await route(req, res, url, deps)
+  } catch (e) {
+    const status = (e as { status?: number }).status ?? 500
+    if (status === 500) console.error(req.url, e)
+    json(res, status, { error: (e as Error).message })
+  }
+}
+
+async function route(req: http.IncomingMessage, res: http.ServerResponse, url: URL, deps: Deps) {
+  const path = url.pathname
+  const post = req.method === 'POST'
+  if (path === '/admin') {
+    const page = await readFile('web/admin.html')
+    return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'Content-Security-Policy': "frame-ancestors 'none'" }).end(page)
+  }
+
+  // Exchanged by the page with a POST, so a link preview fetching the URL can't use it up.
+  if (path === '/api/admin/login' && post) {
+    const token = String((await readBody(req)).token)
+    const t = Object.hasOwn(db.sessions, token) ? db.sessions[token] : undefined
+    if (!t?.login || t.expires < Date.now()) return json(res, 401, { error: 'This sign-in link has expired or was already used. Send /admin to the bot for a new one.' })
+    delete db.sessions[token]
+    const sid = crypto.randomUUID()
+    db.sessions[sid] = { ownerId: t.ownerId, expires: Date.now() + SESSION_MS }
+    save()
+    res.setHeader('Set-Cookie', cookie(sid, SESSION_MS / 1000))
+    return json(res, 200, { ok: true })
+  }
+
+  const session = cookieSession(req)
+  if (!session) return json(res, 401, { error: 'Signed out' })
+  const { ownerId } = session
+  const biz = db.biz[ownerId]
+  const now = Date.now()
+  const b = post ? await readBody(req) : {}
+
+  const mine = (apptId: unknown): Appt => {
+    const a = db.appts.find(a => a.id === apptId && a.ownerId === ownerId && a.status === 'booked')
+    if (!a) throw fail(404, 'That booking was already changed. Refresh to see the latest.')
+    return a
+  }
+  const clashes = async (start: number, end: number, skip?: string) =>
+    (await deps.busyTimes(biz, start, end, skip)).some(x => x.start < end && x.end > start)
+  const summary = (a: Appt) => `${a.name} (Booked)`
+  // Only Telegram customers get messages: manual bookings and blocked time have no chat.
+  const messages = (a: Appt) => !!b.notify && !!a.chatId && !a.kind
+
+  if (path === '/api/admin/logout' && post) {
+    delete db.sessions[session.sid]
+    save()
+    res.setHeader('Set-Cookie', cookie('', 0))
+    return json(res, 200, { ok: true })
+  }
+
+  if (path === '/api/admin/state') {
+    const days = nextDays(now, 15) // 14 days plus the end of the last one
+    return json(res, 200, {
+      name: biz.name,
+      slotMin: biz.slotMin,
+      week: week(biz),
+      tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      now,
+      days: days.map(t => ({ t, wd: new Date(t).getDay() })),
+      appts: db.appts
+        .filter(a => a.ownerId === ownerId && a.status === 'booked' && a.end > days[0] && a.start < days[14])
+        .sort((x, y) => x.start - y.start)
+        .map(a => ({ id: a.id, name: a.name, start: a.start, end: a.end, block: a.kind === 'block', chat: !!a.chatId })),
+      reqs: db.reqs
+        .filter(r => r.ownerId === ownerId && r.status === 'new')
+        .sort((x, y) => x.at - y.at)
+        .map(r => ({ id: r.id, name: r.name, text: r.text, gist: r.gist, intent: r.intent, at: r.at, slots: r.slots })),
+      notice: deps.notices.get(ownerId),
+    })
+  }
+
+  if (path === '/api/admin/settings' && post) {
+    const name = str(b.name, 60, 'name')
+    const slotMin = int(b.slotMin, 5, 8 * 60, 'appointment length')
+    if (!Array.isArray(b.week) || b.week.length !== 7) throw fail(400, 'Bad hours')
+    const hours = b.week.map((h: any) => {
+      if (h === null) return null
+      const open = int(h?.open, 0, 24 * 60, 'opening time')
+      const close = int(h?.close, 0, 24 * 60, 'closing time')
+      if (close < open + slotMin) throw fail(400, 'Each open day needs room for at least one appointment')
+      return { open, close }
+    }) as ({ open: number; close: number } | null)[]
+    const open = hours.flatMap((h, d) => (h ? [{ d, ...h }] : []))
+    biz.name = name
+    biz.slotMin = slotMin
+    // open/close stay the widest span so anything that ignores byDay still sees sensible hours.
+    biz.hours = {
+      open: open.length ? Math.min(...open.map(h => h.open)) : biz.hours.open,
+      close: open.length ? Math.max(...open.map(h => h.close)) : biz.hours.close,
+      days: open.map(h => h.d),
+      byDay: Object.fromEntries(open.map(h => [h.d, { open: h.open, close: h.close }])),
+    }
+    save()
+    return json(res, 200, { toast: 'Saved' })
+  }
+
+  // Free starts (minutes into the day) for the slot picker: opening hours minus everything busy.
+  if (path === '/api/admin/slots') {
+    const day = Number(url.searchParams.get('day'))
+    const len = Number(url.searchParams.get('len') || biz.slotMin)
+    startAt(day, 0)
+    int(len, 5, 8 * 60, 'length')
+    const busy = await deps.busyTimes(biz, day, nextDays(day, 2)[1], url.searchParams.get('skip') ?? undefined)
+    const free = candidates({ when: { days: [day] }, busy, hours: biz.hours, slotMin: len, now, leadMin: 0, limit: 0 })
+    return json(res, 200, { slots: free.map(minuteOfDay) })
+  }
+
+  // Adds a booking with no Telegram chat (walk-in, phone call), or blocked time.
+  if (path === '/api/admin/appt' && post) {
+    const block = !!b.block
+    const name = block ? (typeof b.name === 'string' && b.name.trim().slice(0, 60)) || 'Break' : str(b.name, 60, 'name')
+    const start = startAt(b.day, b.min)
+    const end = start + int(b.len, 5, 24 * 60, 'length') * MIN
+    // Blocked time may overlap bookings: a day off is blocked first, then its bookings are cancelled.
+    if (!block && (await clashes(start, end))) throw fail(409, 'That time overlaps another booking')
+    const a: Appt = { id: id(), ownerId, chatId: 0, via: 'bot', name, start, end, made: now, status: 'booked', ...(block ? { kind: 'block' as const } : {}) }
+    db.appts.push(a)
+    save()
+    if (biz.google) {
+      a.gid = await googleInsert(biz, summary(a), start, end).catch(e => (console.warn('Google insert failed:', e.message), undefined))
+      save()
+    }
+    return json(res, 200, { toast: block ? `Blocked ${hm(start)}` : `Added ${name} ${hm(start)}` })
+  }
+
+  if (path === '/api/admin/cancel' && post) {
+    const a = mine(b.id)
+    const cancel = async () => {
+      a.status = 'cancelled'
+      save()
+      if (a.gid && biz.google) await googleDelete(biz, a.gid).catch(e => console.warn('Google delete failed:', e.message))
+      return a.kind ? `Removed ${a.name}` : `Cancelled ${a.name}`
+    }
+    if (!messages(a)) return json(res, 200, { toast: await cancel() })
+    return json(res, 200, {
+      pending: deps.hold(ownerId, `Cancelling ${a.name}`, undefined, async () => {
+        if (a.status !== 'booked') return `${a.name} was already cancelled`
+        // Message first, as in act(): a refused message never leaves a change the customer doesn't know about.
+        await deps.send(biz, a.chatId, a.via, `Sorry, I have to cancel your appointment ${spoken(a.start, Date.now())}. Message me anytime to rebook.`)
+        return cancel()
+      }),
+    })
+  }
+
+  if (path === '/api/admin/move' && post) {
+    const a = mine(b.id)
+    const start = startAt(b.day, b.min)
+    const end = start + (a.end - a.start)
+    if (!a.kind && (await clashes(start, end, a.id))) throw fail(409, 'That time overlaps another booking')
+    const move = async () => {
+      Object.assign(a, { start, end, made: Date.now() })
+      save()
+      if (a.gid && biz.google) await googleMove(biz, a.gid, summary(a), start, end).catch(e => console.warn('Google move failed:', e.message))
+      return `Moved ${a.name} to ${hm(start)}`
+    }
+    if (!messages(a)) return json(res, 200, { toast: await move() })
+    return json(res, 200, {
+      pending: deps.hold(ownerId, `Moving ${a.name} to ${hm(start)}`, undefined, async () => {
+        if (a.status !== 'booked') return `${a.name} was cancelled meanwhile`
+        if (await clashes(start, end, a.id)) return 'That time just got taken. Pick another'
+        await deps.send(biz, a.chatId, a.via, `I've moved your appointment to ${spoken(start, Date.now())}. Reply here if that doesn't work for you.`)
+        return move()
+      }),
+    })
+  }
+
+  if (path === '/api/admin/undo' && post) return json(res, 200, { toast: deps.undo(ownerId, String(b.id)) })
+
+  json(res, 404, { error: 'Not found' })
+}
+
+const hm = (t: number) =>
+  new Date(t).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' })

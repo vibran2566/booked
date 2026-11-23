@@ -6,6 +6,7 @@ import { label, pickSlots, spoken as spokenAt, type Interval, type When } from '
 import { aiName } from './ai.ts'
 import { planRequest, cardText, cardName } from './plan.ts'
 import { authUrl, finishAuth, googleReady, googleBusy, googleInsert, googleMove, googleDelete } from './google.ts'
+import { admin, loginLink } from './admin.ts'
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN
 if (!TOKEN) throw new Error('Set TELEGRAM_BOT_TOKEN in .env')
@@ -31,6 +32,7 @@ async function tg(method: string, params: object = {}): Promise<any> {
 const botName: string = (await tg('getMe')).username
 
 async function send(biz: Biz, chatId: number, via: 'business' | 'bot', text: string) {
+  if (!chatId) throw new Error('No Telegram chat') // manual bookings and blocked time (chatId 0) are never messaged
   if (DEMO) return console.log(`[demo] to ${chatId}: ${text}`)
   if (via === 'business' && !biz.connId) throw new Error('Telegram Business is not connected')
   return tg('sendMessage', via === 'business' ? { business_connection_id: biz.connId, chat_id: chatId, text } : { chat_id: chatId, text })
@@ -110,7 +112,8 @@ function setupText(biz: Biz): string {
     `2. Calendar: ${biz.google ? 'Google Calendar connected ✓' : googleReady ? `Booked keeps your calendar. To use Google Calendar instead, open:\n${authUrl(biz.ownerId)}` : 'Booked keeps your calendar.'}`,
     '3. Glasses: open Booked on your G2 and send me the 4-digit code it shows.',
     '',
-    `Hours: ${days} ${t(biz.hours.open)}–${t(biz.hours.close)}, ${biz.slotMin}-min appointments.`,
+    `Hours: ${biz.hours.byDay ? 'set per day' : `${days} ${t(biz.hours.open)}–${t(biz.hours.close)}`}, ${biz.slotMin}-min appointments.`,
+    'Dashboard (hours, schedule, blocked time): send /admin for a sign-in link.',
     `No Telegram Business? Customers can book through: https://t.me/${botName}?start=b${biz.ownerId}`,
   ].join('\n')
 }
@@ -144,6 +147,7 @@ async function onBotMessage(m: any) {
 
   const biz = bizFor(m.from.id, m.from.first_name)
   save()
+  if (text === '/admin') return reply(`Your Booked dashboard (the link works once, for 10 minutes):\n${loginLink(biz.ownerId)}`)
   return reply(setupText(biz))
 }
 
@@ -346,7 +350,7 @@ async function act(ownerId: number, reqId: string, option: string): Promise<stri
 async function late(ownerId: number, minutes: number): Promise<string> {
   const biz = db.biz[ownerId]
   const next = booked(ownerId)
-    .filter(a => a.start > Date.now() - 15 * MIN)
+    .filter(a => a.start > Date.now() - 15 * MIN && !a.kind)
     .sort((a, b) => a.start - b.start)[0]
   if (!next) return 'No upcoming appointment'
   await send(biz, next.chatId, next.via, `Running about ${minutes} min late, sorry! See you around ${hm(next.start + minutes * MIN)}.`)
@@ -408,6 +412,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, p ? 200 : 404, { token: p?.token ?? null })
     }
 
+    if (url.pathname === '/admin' || url.pathname.startsWith('/api/admin/')) return admin(req, res, url, { busyTimes, send, hold, undo, notices })
     if (!url.pathname.startsWith('/api/')) return serveApp(url.pathname, res)
 
     const ownerId = db.devices[(req.headers.authorization ?? '').replace(/^Bearer /, '')]
@@ -425,7 +430,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/late' && req.method === 'POST') {
       const b = await readBody(req)
       const minutes = Math.min(60, Math.max(1, Number(b.minutes) || 10))
-      const next = booked(ownerId).filter(a => a.start > Date.now() - 15 * MIN).sort((a, b) => a.start - b.start)[0]
+      const next = booked(ownerId).filter(a => a.start > Date.now() - 15 * MIN && !a.kind).sort((a, b) => a.start - b.start)[0]
       if (!next) return json(res, 200, { toast: "No upcoming appointment" })
       return json(res, 200, { pending: hold(ownerId, `Telling ${cardName(next.name)} ${minutes} min late`, undefined, () => late(ownerId, minutes)) })
     }
