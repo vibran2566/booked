@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { freeSlots, parseWhen, guessIntent, type Hours } from './time.ts'
+import { askedTime, freeSlots, parseWhen, guessIntent, type Hours } from './time.ts'
+import { card } from './plan.ts'
 
 // Wed 2026-11-25 10:00 local
 const now = new Date(2026, 10, 25, 10, 0).getTime()
@@ -70,4 +71,38 @@ test('guessIntent', () => {
   assert.equal(guessIntent('yo wsp / can you get me in at 2:30 on wed / actually nvm sorry'), 'other')
   assert.equal(guessIntent('Can we move my stuff to later? / 3 is good'), 'move')
   assert.equal(guessIntent('Can i get an appt in at 2:30?'), 'book')
+})
+
+test('askedTime says why an exact time is not a normal slot', () => {
+  const q = (when: { days: number[]; atMin: number }, t = now) => askedTime({ when, busy: [{ start: at(26, 14), end: at(26, 14, 45) }], hours, slotMin: 45, now: t })
+  assert.equal(q({ days: [at(26, 0)], atMin: 13 * 60 }), undefined) // free, in hours
+  assert.deepEqual(q({ days: [at(26, 0)], atMin: 14 * 60 + 30 }), { start: at(26, 14, 30), why: 'taken' })
+  assert.deepEqual(q({ days: [at(25, 0)], atMin: 9 * 60 }), { start: at(25, 9), why: 'past' })
+  assert.deepEqual(q({ days: [at(25, 0)], atMin: 10 * 60 + 5 }), { start: at(25, 10, 5), why: 'too soon' })
+  // Mon 6:06 PM "change me to 7 today": last start is 6:15, so after hours but bookable.
+  assert.deepEqual(q({ days: [at(23, 0)], atMin: 19 * 60 }, at(23, 18, 6)), { start: at(23, 19), why: 'after hours' })
+  assert.deepEqual(q({ days: [at(26, 0)], atMin: 18 * 60 + 30 }), { start: at(26, 18, 30), why: 'after hours' })
+  assert.deepEqual(q({ days: [at(27, 0)], atMin: 7 * 60 }), { start: at(27, 7), why: 'before open' })
+  assert.deepEqual(q({ days: [at(29, 0)], atMin: 13 * 60 }), { start: at(29, 13), why: 'day off' })
+  assert.deepEqual(q({ days: [at(26, 0)], atMin: 0 }), { start: at(26, 0), why: 'closed' })
+  // No day named: the next open day whose 2 PM is still ahead (Thursday here, taken).
+  assert.deepEqual(q({ days: [at(25, 0), at(26, 0), at(27, 0)], atMin: 14 * 60 }, at(25, 15)), { start: at(26, 14), why: 'taken' })
+  // ...skipping the closed Sunday.
+  assert.equal(q({ days: [at(28, 0), at(29, 0), at(30, 0)], atMin: 14 * 60 }, at(28, 15)), undefined)
+})
+
+test('card: asked-time row or note, proposal answers, never more than 5 rows', () => {
+  const appt = { start: at(26, 15, 45), end: at(26, 16, 30) }
+  const slots = [at(26, 18, 15), at(26, 18), at(26, 17, 45)]
+  const labels = (c: ReturnType<typeof card>) => c.options.map(o => o.label)
+  const late = card({ intent: 'move', slots, asked: { start: at(25, 19), why: 'after hours' } }, appt, now)
+  assert.deepEqual(labels(late), ['Today 7:00 PM (after hours)', 'Tmrw 6:15 PM', 'Tmrw 6:00 PM', 'Tmrw 5:45 PM', 'Busy, reply later', 'Skip'])
+  assert.equal(late.options[0].id, `slot:${at(25, 19)}`)
+  assert.equal(card({ intent: 'book', slots, asked: { start: at(26, 14), why: 'taken' } }, undefined, now).note, 'Tmrw 2:00 PM is taken')
+  const yes = card({ intent: 'move', slots: [at(26, 13)], proposal: { start: at(26, 13), yes: true } }, appt, now)
+  assert.deepEqual(labels(yes), ['Move to Tmrw 1:00 PM (they said yes)', 'Busy, reply later', 'Skip'])
+  const no = card({ intent: 'other', slots: [], proposal: { start: at(26, 13), yes: false } }, appt, now)
+  assert.equal(no.note, 'Said no to Tmrw 1:00 PM')
+  assert.deepEqual(no.options[0], { id: 'confirm', label: 'Keep Tmrw 3:45 PM' })
+  assert.equal(card({ intent: 'book', slots: [] }, undefined, now).note, 'No free times found')
 })

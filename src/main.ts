@@ -15,7 +15,7 @@ import {
 const API = new URLSearchParams(location.search).get('api') ?? import.meta.env.VITE_API_BASE ?? ''
 
 type Option = { id: string; label: string }
-type Request = { id: string; name: string; text: string; intent: string; options: Option[] }
+type Request = { id: string; name: string; text: string; intent: string; options: Option[]; note?: string }
 type State = {
   name: string
   now?: { name: string; until: string }
@@ -140,17 +140,21 @@ async function renderHome() {
 }
 
 // ---------- Request card ----------
-// Up to three times (or a cancel / already booked), then "Busy". The list is sized
-// to fit every row, so it never scrolls (scrolling is slow on the glasses).
+// The asked time if the owner can still take it, up to three times (or a cancel /
+// already booked / keep), then "Busy": at most 5 rows. The list is sized to fit
+// every row, so it never scrolls (scrolling is slow on the glasses).
 
 async function openRequest(r: Request) {
   open = r
   const actions = r.options.filter(o => o.id !== 'busy' && o.id !== 'skip')
   rows = actions.length ? [...actions, ...r.options.filter(o => o.id === 'busy')] : r.options
   const msg = `${r.name}: "${r.text}"`
+  const line = msg.length > 58 ? msg.slice(0, 55) + '..."' : msg
+  // A note ("Tmrw 2:00 PM is taken") takes a second line; 5 rows still fit below it (74 + 5 * 42 <= 288).
+  const head = r.note ? 74 : 40
   await show('request', {
-    textObject: [text(1, 'msg', 0, 40, msg.length > 58 ? msg.slice(0, 55) + '..."' : msg)],
-    listObject: [list(2, 'options', 40, rows.length, rows.map(o => o.label))],
+    textObject: [text(1, 'msg', 0, head, r.note ? `${line}\n${r.note}` : line)],
+    listObject: [list(2, 'options', head, rows.length, rows.map(o => o.label))],
   })
 }
 

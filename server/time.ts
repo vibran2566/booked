@@ -94,6 +94,31 @@ export function freeSlots(o: SlotQuery, fellBack = false): number[] {
   return out
 }
 
+export type Asked = { start: number; why: 'taken' | 'past' | 'too soon' | 'closed' | 'after hours' | 'before open' | 'day off' }
+
+// The exact time a customer asked for ("at 7") when it can't be offered as a normal
+// slot, so the card can say why. Up to 3 h outside opening hours (or on a day off)
+// it may still be free for the owner to take; further out ("midnight") it's closed.
+export function askedTime(o: Omit<SlotQuery, 'limit' | 'after'>): Asked | undefined {
+  const atMin = o.when.atMin
+  if (atMin === undefined || !o.when.days.length) return
+  const lead = o.now + (o.leadMin ?? 15) * MIN
+  const at = (day: number) => new Date(day).setHours(0, atMin, 0, 0)
+  const inHours = (day: number) => candidates({ ...o, when: { days: [day] }, busy: [], now: 0, leadMin: 0, limit: 0 })
+  const days = [...o.when.days].sort((a, b) => a - b)
+  // "at 4" with no day named means the next open day whose 4 o'clock hasn't passed.
+  const start = at(days.find(d => at(d) > o.now && inHours(d).length) ?? days.find(d => at(d) > o.now) ?? days[0])
+  const end = start + o.slotMin * MIN
+  if (start < lead) return { start, why: start < o.now ? 'past' : 'too soon' }
+  if (o.busy.some(b => b.start < end && b.end > start)) return { start, why: 'taken' }
+  const open = inHours(midnight(start))
+  if (start >= open[0] && start <= open[open.length - 1]) return // a normal free slot
+  if (!open.length) return { start, why: 'day off' }
+  const margin = 3 * 60 * MIN
+  if (start < open[0] - margin || start > open[open.length - 1] + margin) return { start, why: 'closed' }
+  return { start, why: start < open[0] ? 'before open' : 'after hours' }
+}
+
 const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
 
 // Hour without am/pm: 1-7 means afternoon, 8-11 morning, 12 noon.
@@ -160,7 +185,7 @@ export function guessIntent(text: string): Intent {
   for (const part of t.split(' / ').reverse()) {
     if (/\b(nvm|never ?mind|forget it)\b/.test(part)) return 'other'
     if (/\bcancel|can'?t make it|cannot make it|won'?t make it\b/.test(part)) return 'cancel'
-    if (/\b(move|reschedule|push|change)\b.*\b(appointment|appt|booking|time|slot|it|stuff)\b|\binstead\b/.test(part)) return 'move'
+    if (/\b(move|reschedule|push|change|switch)\b.*\b(appointment|appt|booking|time|slot|it|stuff|me)\b|\binstead\b/.test(part)) return 'move'
     if (/\b(book|appt|appointment|slot|spot|available|availability|free|come in|come by|can i come|get (me )?in|fit (me )?in|squeeze|any time|session|opening)\b/.test(part)) return 'book'
   }
   if (/\b(today|tonight|tomorrow|tmrw?|mon|tue|wed|thu|fri|sat|sun)/.test(t) || /\b\d{1,2}([:;.]\d{2})?\s*(am|pm)\b|\b\d{1,2}[:;.]\d{2}\b/.test(t)) return 'book'

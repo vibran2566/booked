@@ -2,9 +2,9 @@ import http from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { extname, normalize } from 'node:path'
 import { db, save, bizFor, id, type Biz, type Req, type Appt } from './store.ts'
-import { label, pickSlots, spoken as spokenAt, type Interval, type When } from './time.ts'
+import { askedTime, label, pickSlots, spoken as spokenAt, type Asked, type Interval, type When } from './time.ts'
 import { aiName } from './ai.ts'
-import { planRequest, cardText, cardName } from './plan.ts'
+import { planRequest, card, cardText, cardName } from './plan.ts'
 import { authUrl, finishAuth, googleReady, googleBusy, googleInsert, googleMove, googleDelete } from './google.ts'
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN
@@ -59,9 +59,10 @@ async function busyTimes(biz: Biz, from: number, to: number, skipAppt?: string):
   return [...mine, ...google]
 }
 
-async function slotsFor(biz: Biz, when: When, moving?: Appt, text = ''): Promise<number[]> {
+async function slotsFor(biz: Biz, when: When, moving?: Appt, text = ''): Promise<{ slots: number[]; asked?: Asked }> {
   const busy = await busyTimes(biz, Math.min(...when.days), Math.max(...when.days) + DAY, moving?.id)
-  return pickSlots({ when, busy, hours: biz.hours, slotMin: biz.slotMin, now: Date.now(), moving, text })
+  const q = { when, busy, hours: biz.hours, slotMin: biz.slotMin, now: Date.now() }
+  return { slots: pickSlots({ ...q, moving, text }), asked: askedTime(q) }
 }
 
 const upcoming = (ownerId: number, chatId: number) =>
@@ -81,9 +82,9 @@ async function onCustomer(biz: Biz, chatId: number, via: Req['via'], name: strin
     slotsFor: (when, moving, full) => slotsFor(biz, when, moving ? appt : undefined, full),
   })
   if (!plan) return console.log(`[${biz.name}] ${name}: "${text}" -> ack, not shown`)
-  const { full, intent, slots, already, gist } = plan
-  if (prev) Object.assign(prev, { text: full, at: Date.now(), intent, slots, already, gist })
-  else db.reqs.push({ id: id(), ownerId: biz.ownerId, chatId, via, name, text: full, at: Date.now(), intent, slots, already, gist, status: 'new' })
+  const { full, intent, slots, already, gist, asked, proposal } = plan
+  if (prev) Object.assign(prev, { text: full, at: Date.now(), intent, slots, already, gist, asked, proposal })
+  else db.reqs.push({ id: id(), ownerId: biz.ownerId, chatId, via, name, text: full, at: Date.now(), intent, slots, already, gist, asked, proposal, status: 'new' })
   save()
   console.log(`[${biz.name}] ${name}: "${full}" -> ${intent}, ${slots.length} slots`)
 }
@@ -262,14 +263,7 @@ function state(ownerId: number) {
   const requests = db.reqs
     .filter(r => r.ownerId === ownerId && r.status === 'new' && !heldReqs.has(r.id))
     .sort((a, b) => a.at - b.at)
-    .map(r => {
-      const options: { id: string; label: string }[] = r.slots.slice(0, r.already ? 2 : 3).map(t => ({ id: `slot:${t}`, label: label(t, now) }))
-      const appt = upcoming(ownerId, r.chatId)
-      if (r.intent === 'cancel' && appt) options.push({ id: 'cancel', label: `Cancel ${label(appt.start, now)}` })
-      if (r.already && appt) options.unshift({ id: 'confirm', label: `Already booked ${label(appt.start, now)}` })
-      options.push({ id: 'busy', label: 'Busy, reply later' }, { id: 'skip', label: 'Skip' })
-      return { id: r.id, name: cardName(r.name), text: cardText(r.text, r.gist), intent: r.intent, options }
-    })
+    .map(r => ({ id: r.id, name: cardName(r.name), text: cardText(r.text, r.gist), intent: r.intent, ...card(r, upcoming(ownerId, r.chatId), now) }))
   return {
     name: biz.name,
     now: cur && { name: cardName(cur.name), until: hm(cur.end) },
@@ -296,7 +290,9 @@ async function act(ownerId: number, reqId: string, option: string): Promise<stri
   if (option === 'skip') return finish('Skipped')
 
   if (option === 'confirm' && appt) {
-    await send(biz, req.chatId, req.via, `You're already booked ${spoken(appt.start)} ✓ See you then!`)
+    // "Keep" after they turned down our proposed move, else "Already booked".
+    await send(biz, req.chatId, req.via, req.proposal ? `No problem, keeping you ${spoken(appt.start)} ✓` : `You're already booked ${spoken(appt.start)} ✓ See you then!`)
+    appt.proposed = undefined
     return finish(`Confirmed ${req.name} ${label(appt.start, Date.now())}`)
   }
 
@@ -311,6 +307,7 @@ async function act(ownerId: number, reqId: string, option: string): Promise<stri
   if (option === 'cancel' && appt) {
     await send(biz, req.chatId, req.via, `Cancelled your appointment ${spoken(appt.start)}. Message me anytime to rebook.`)
     appt.status = 'cancelled'
+    appt.proposed = undefined
     if (appt.gid && biz.google) await googleDelete(biz, appt.gid).catch(e => console.warn('Google delete failed:', e.message))
     return finish(`Cancelled ${req.name}`)
   }
@@ -321,7 +318,7 @@ async function act(ownerId: number, reqId: string, option: string): Promise<stri
   const moving = req.intent === 'move' && appt ? appt : undefined
   const clash = (await busyTimes(biz, start, end, moving?.id)).some(b => b.start < end && b.end > start)
   if (clash) {
-    req.slots = await slotsFor(biz, { days: [new Date(start).setHours(0, 0, 0, 0)] }, moving, req.text)
+    Object.assign(req, await slotsFor(biz, { days: [new Date(start).setHours(0, 0, 0, 0)] }, moving, req.text), { proposal: undefined })
     save()
     return 'Slot just got taken. Pick another'
   }
@@ -332,6 +329,7 @@ async function act(ownerId: number, reqId: string, option: string): Promise<stri
     moving.start = start
     moving.end = end
     moving.made = Date.now()
+    moving.proposed = undefined
     if (moving.gid && biz.google) await googleMove(biz, moving.gid, summary, start, end).catch(e => console.warn('Google move failed:', e.message))
     return finish(`Moved ${req.name} to ${label(start, Date.now())}`)
   }

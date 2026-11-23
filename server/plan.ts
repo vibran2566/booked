@@ -1,9 +1,10 @@
 // What a new customer message turns into on the glasses. Shared by the server and
 // the stress test (eval/stress.ts), so both run exactly the same logic.
-import { readMessage } from './ai.ts'
-import { guessIntent, midnight, spoken, type Interval, type Intent, type When } from './time.ts'
+import { readMessage, type Reply } from './ai.ts'
+import { guessIntent, label, midnight, spoken, type Asked, type Interval, type Intent, type When } from './time.ts'
 
-export type Plan = { full: string; intent: Intent; when: When; slots: number[]; already: boolean; gist?: string }
+export type Proposal = { start: number; yes: boolean } // the customer's answer to a move we proposed
+export type Plan = { full: string; intent: Intent; when: When; slots: number[]; already: boolean; gist?: string; asked?: Asked; proposal?: Proposal }
 
 // The glasses font draws Latin (with accents) and Cyrillic but not Arabic, CJK or
 // most emoji (checked in the simulator), so cards fall back to the AI's English gist.
@@ -14,23 +15,52 @@ export const cardName = (name: string) => (drawable(strip(name)) && strip(name) 
 
 const MIN = 60_000
 
+// Unmistakable one-word answers to our proposal win over the model.
+const YES = /^(y|ya|yes|yea|yeah|yep|yup|sure|ok|okay|k|kk|works|that works|fine|deal|perfect|sounds good|cool|great|👍|👌)[\s!.👍]*$/iu
+const NO = /^(no|nope|nah|no sorry|sorry no|can'?t|cannot|i can'?t)\b(?!.*\b\d)/i
+const answer = (text: string): Reply | undefined => (YES.test(text.trim()) ? 'yes' : NO.test(text.trim()) ? 'no' : undefined)
+
+type Booking = Interval & { made?: number; proposed?: { start: number; at: number } }
+
 export async function planRequest(o: {
   text: string
   prevText?: string // the customer's still-unanswered request, if any
   now: number
-  booking?: Interval & { made?: number } // their next booking
-  slotsFor: (when: When, moving?: Interval, text?: string) => Promise<number[]>
+  booking?: Booking // their next booking
+  slotsFor: (when: When, moving?: Interval, text?: string) => Promise<{ slots: number[]; asked?: Asked }>
 }): Promise<Plan | null> {
   // Follow-ups ("yo" then "can I get in at 2:30 wed") join the unanswered request.
   const full = o.prevText ? [...o.prevText.split(' / '), o.text].slice(-4).join(' / ') : o.text
   const b = o.booking
   const minsAgo = b?.made ? Math.round((o.now - b.made) / MIN) : undefined
+  // A move we proposed that is still open, whoever set it.
+  const p = b?.proposed && b.proposed.start > o.now && b.proposed.start !== b.start ? b.proposed : undefined
   const context = b
-    ? `The customer has a booking ${spoken(b.start, o.now)}${minsAgo !== undefined ? `, confirmed ${minsAgo} min ago` : ''}.`
+    ? `The customer has a booking ${spoken(b.start, o.now)}${minsAgo !== undefined ? `, confirmed ${minsAgo} min ago` : ''}.` +
+      (p ? ` ${Math.max(0, Math.round((o.now - p.at) / MIN))} min ago we asked them to move it to ${spoken(p.start, o.now)} and are waiting for their answer.` : '')
     : 'The customer has no booking.'
-  let { intent, when, gist } = await readMessage(full, o.now, context)
-  // "nvm" right after we confirmed a booking takes that booking back.
-  if (intent === 'other' && minsAgo !== undefined && minsAgo < 30 && /\b(nvm|never ?mind|forget it|changed my mind)\b/i.test(o.text)) intent = 'cancel'
+  let { intent, when, gist, reply } = await readMessage(full, o.now, context)
+  // Nothing to move or cancel: a move is a new booking, a cancel just a message.
+  if (!b && (intent === 'move' || (intent === 'other' && guessIntent(o.text) === 'move'))) intent = 'book'
+  if (!b && intent === 'cancel') intent = 'other'
+
+  if (p) {
+    reply = answer(o.text) ?? reply ?? 'none'
+    // "yes, but 5 is better" names another time: a counter-offer, not a yes.
+    if (reply === 'yes' && when.atMin !== undefined && when.atMin !== (p.start - midnight(p.start)) / MIN) reply = 'none'
+    if (reply === 'yes') return { full, intent: 'move', when, slots: [p.start], already: false, gist, proposal: { start: p.start, yes: true } }
+    // Turning down our move keeps the booking, unless they explicitly cancel it.
+    const named = when.atMin !== undefined || when.fromMin !== undefined || when.toMin !== undefined
+    if (reply === 'no' && !(intent === 'move' && named) && !(intent === 'cancel' && /cancel/i.test(o.text))) intent = 'other'
+    if (intent === 'ack') intent = 'other' // we're waiting for an answer: show whatever they send
+  }
+
+  // "nvm" right after we confirmed a booking takes that booking back; hours later
+  // it is about something else.
+  const nvm = /\b(nvm|never ?mind|forget it|changed my mind)\b/i.test(o.text)
+  const fresh = minsAgo !== undefined && minsAgo < 30
+  if (intent === 'other' && !p && fresh && nvm) intent = 'cancel'
+  if (intent === 'cancel' && !fresh && nvm && guessIntent(o.text) !== 'cancel') intent = 'other'
   // Hiding a message is worse than an extra card: anything with a question mark,
   // a number or a request word is shown even if the model called it an ack.
   if (intent === 'ack' && (/[?\d]/.test(o.text) || guessIntent(o.text) !== 'other')) intent = guessIntent(o.text) === 'other' ? 'other' : guessIntent(o.text)
@@ -40,6 +70,36 @@ export async function planRequest(o: {
   const asking = intent === 'book' || intent === 'move' || guessIntent(o.text) === 'book' // not "running late"
   const already = !!b && asking && intent !== 'cancel' && when.atMin === (b.start - midnight(b.start)) / MIN && when.days.includes(midnight(b.start))
   if (already) intent = 'book'
-  const slots = intent === 'book' || intent === 'move' ? await o.slotsFor(when, intent === 'move' ? b : undefined, full) : []
-  return { full, intent, when, slots, already, gist }
+  const { slots, asked } = intent === 'book' || intent === 'move' ? await o.slotsFor(when, intent === 'move' ? b : undefined, full) : { slots: [] }
+  const proposal = p && reply === 'no' ? { start: p.start, yes: false } : undefined
+  return { full, intent, when, slots, already, gist, asked: already ? undefined : asked, proposal }
+}
+
+export type Option = { id: string; label: string }
+const NOTE: Partial<Record<Asked['why'], string>> = { taken: 'is taken', past: 'has passed', 'too soon': 'is too soon', closed: 'is outside hours' }
+type CardReq = { intent: Intent; slots: number[]; already?: boolean; asked?: Asked; proposal?: Proposal }
+
+// The card's rows (at most 5, so the list never scrolls) and a one-line note on
+// why the time they asked for isn't among them.
+export function card(r: CardReq, appt: Interval | undefined, now: number): { note?: string; options: Option[] } {
+  const p = r.proposal
+  const options: Option[] = []
+  const notes: string[] = []
+  if (p?.yes && appt) options.push({ id: `slot:${p.start}`, label: `Move to ${label(p.start, now)} (they said yes)` })
+  else {
+    if (p && appt) notes.push(`Said no to ${label(p.start, now)}`)
+    const a = r.asked
+    const why = a && (a.start <= now ? 'has passed' : NOTE[a.why])
+    // Out of hours but free: the owner may still take it.
+    if (a && !why) options.push({ id: `slot:${a.start}`, label: `${label(a.start, now)} (${a.why})` })
+    else if (a) notes.push(`${label(a.start, now)} ${why}`)
+    if ((r.intent === 'book' || r.intent === 'move') && !options.length && !r.slots.some(t => t > now)) notes.push('No free times found')
+    const slots = r.slots.filter(t => t > now).slice(0, r.already ? 2 : 3)
+    options.push(...slots.map(t => ({ id: `slot:${t}`, label: label(t, now) })))
+    if (r.intent === 'cancel' && appt) options.push({ id: 'cancel', label: `Cancel ${label(appt.start, now)}` })
+    if (r.already && appt) options.unshift({ id: 'confirm', label: `Already booked ${label(appt.start, now)}` })
+    else if (p && appt && r.intent !== 'cancel' && !options.length) options.push({ id: 'confirm', label: `Keep ${label(appt.start, now)}` })
+  }
+  options.push({ id: 'busy', label: 'Busy, reply later' }, { id: 'skip', label: 'Skip' })
+  return { note: notes.join(' · ') || undefined, options }
 }
