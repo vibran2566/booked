@@ -23,7 +23,8 @@ type State = {
 }
 
 const bridge = await waitForEvenAppBridge()
-let token = (await bridge.getLocalStorage('booked_token')) || ''
+// ?token= lets the simulator use an already-linked device without pairing again.
+let token = new URLSearchParams(location.search).get('token') || (await bridge.getLocalStorage('booked_token')) || ''
 
 async function api<T>(path: string, body?: object): Promise<T> {
   const r = await fetch(API + path, {
@@ -68,10 +69,10 @@ async function show(next: Screen, page: { textObject?: TextContainerProperty[]; 
 
 function homeContent(s: State): string {
   const n = s.requests.length
-  const reqs = n ? `▸ ${n} new request${n > 1 ? 's' : ''} · tap` : 'No new requests'
+  const reqs = n ? `> ${n} new request${n > 1 ? 's' : ''} · tap` : 'No new requests'
   if (Date.now() < toastUntil) return `${toast}\n${reqs}`
   // With a client: one short line, nothing else in view.
-  if (s.now) return `${n ? `● ${n} new · ` : ''}${s.now.name} until ${s.now.until}`
+  if (s.now) return `${n ? `${n} new · ` : ''}${s.now.name} until ${s.now.until}`
   const next = s.next ? `Next: ${s.next.name} · ${s.next.at}` : 'Nothing booked next'
   return `${next}\n${reqs}`
 }
@@ -91,8 +92,8 @@ async function openRequest(r: Request) {
   open = r
   const msg = `${r.name}: "${r.text}"`
   await show('request', {
-    textObject: [text(1, 'msg', 0, 56, msg.length > 90 ? msg.slice(0, 87) + '…"' : msg)],
-    listObject: [list(2, 'options', 56, 96, r.options.map(o => o.label))],
+    textObject: [text(1, 'msg', 0, 40, msg.length > 66 ? msg.slice(0, 63) + '..."' : msg)],
+    listObject: [list(2, 'options', 40, 126, r.options.map(o => o.label))],
   })
 }
 
@@ -100,7 +101,7 @@ const LATE = [5, 10, 15]
 async function openLate() {
   await show('late', {
     textObject: [text(1, 'late', 0, 40, `Tell ${state?.next?.name ?? 'your next client'} you're running late:`)],
-    listObject: [list(2, 'late-options', 40, 96, [...LATE.map(m => `${m} min late`), 'Back'])],
+    listObject: [list(2, 'late-options', 40, 126, [...LATE.map(m => `${m} min late`), 'Back'])],
   })
 }
 
