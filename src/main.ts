@@ -89,20 +89,32 @@ async function renderHome() {
   homeText = content
 }
 
+// Times (or a cancel) fit in three rows, so the list never scrolls; scrolling the
+// list is slow on the glasses. "Busy" is a long press and double-tap goes back.
+// Messages with nothing to book still get Busy / Skip as rows.
+let rows: Option[] = []
 async function openRequest(r: Request) {
   open = r
+  const actions = r.options.filter(o => o.id !== 'busy' && o.id !== 'skip')
+  rows = actions.length ? actions : r.options
   const msg = `${r.name}: "${r.text}"`
   await show('request', {
     textObject: [text(1, 'msg', 0, 40, msg.length > 58 ? msg.slice(0, 55) + '..."' : msg)],
-    listObject: [list(2, 'options', 40, 126, r.options.map(o => o.label))],
+    listObject: [list(2, 'options', 40, rows.length * 42, rows.map(o => o.label))],
   })
+}
+
+async function choose(opt: Option) {
+  if (!open) return
+  await bridge.textContainerUpgrade(new TextContainerUpgrade({ containerID: 1, containerName: 'msg', content: `${opt.label}...` }))
+  flash((await api<{ toast: string }>('/api/act', { id: open.id, option: opt.id })).toast)
 }
 
 const LATE = [5, 10, 15]
 async function openLate() {
   await show('late', {
     textObject: [text(1, 'late', 0, 40, `Tell ${state?.next?.name ?? 'your next client'} you're running late:`)],
-    listObject: [list(2, 'late-options', 40, 126, [...LATE.map(m => `${m} min late`), 'Back'])],
+    listObject: [list(2, 'late-options', 40, LATE.length * 42, LATE.map(m => `${m} min late`))], // double-tap goes back
   })
 }
 
@@ -151,19 +163,18 @@ async function onEvent(e: EvenHubEvent) {
     return
   }
 
-  if (lst !== OsEventTypeList.CLICK_EVENT) return
+  const longPress = screen === 'request' && is(OsEventTypeList.LONG_PRESS_EVENT)
+  if (lst !== OsEventTypeList.CLICK_EVENT && !longPress) return
   // The host sends only the row index (no name), and drops it when it is 0.
   const picked = e.listEvent?.currentSelectItemIndex ?? 0
   busy = true
   try {
     if (screen === 'request' && open) {
-      const opt = open.options[picked]
+      const opt = longPress ? open.options.find(o => o.id === 'busy') : rows[picked]
       if (!opt) return
-      await bridge.textContainerUpgrade(new TextContainerUpgrade({ containerID: 1, containerName: 'msg', content: `${opt.label}...` }))
-      const { toast } = await api<{ toast: string }>('/api/act', { id: open.id, option: opt.id })
-      flash(toast)
+      await choose(opt)
     } else if (screen === 'late') {
-      const minutes = LATE[picked] // the row after the last one is "Back"
+      const minutes = LATE[picked]
       if (minutes) flash((await api<{ toast: string }>('/api/late', { minutes })).toast)
     }
     state = await api<State>('/api/state')

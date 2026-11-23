@@ -242,10 +242,12 @@ async function act(ownerId: number, reqId: string, option: string): Promise<stri
     return finish('Sent: busy')
   }
 
+  // Every branch messages the customer first and only then changes the calendar,
+  // so a refused message never leaves a booking the customer doesn't know about.
   if (option === 'cancel' && appt) {
+    await send(biz, req.chatId, req.via, `Cancelled your appointment ${spoken(appt.start)}. Message me anytime to rebook.`)
     appt.status = 'cancelled'
     if (appt.gid && biz.google) await googleDelete(biz, appt.gid).catch(e => console.warn('Google delete failed:', e.message))
-    await send(biz, req.chatId, req.via, `Cancelled your appointment ${spoken(appt.start)}. Message me anytime to rebook.`)
     return finish(`Cancelled ${req.name}`)
   }
 
@@ -262,16 +264,17 @@ async function act(ownerId: number, reqId: string, option: string): Promise<stri
 
   const summary = `${req.name} (Booked)`
   if (moving) {
+    await send(biz, req.chatId, req.via, `Moved you to ${spoken(start)} ✓`)
     moving.start = start
     moving.end = end
     if (moving.gid && biz.google) await googleMove(biz, moving.gid, summary, start, end).catch(e => console.warn('Google move failed:', e.message))
-    await send(biz, req.chatId, req.via, `Moved you to ${spoken(start)} ✓`)
     return finish(`Moved ${req.name} to ${label(start, Date.now())}`)
   }
-  const a: Appt = { id: id(), ownerId, chatId: req.chatId, via: req.via, name: req.name, start, end, status: 'booked' }
-  if (biz.google) a.gid = await googleInsert(biz, summary, start, end).catch(e => (console.warn('Google insert failed:', e.message), undefined))
-  db.appts.push(a)
   await send(biz, req.chatId, req.via, `Booked you ${spoken(start)} ✓ See you then!`)
+  const a: Appt = { id: id(), ownerId, chatId: req.chatId, via: req.via, name: req.name, start, end, status: 'booked' }
+  db.appts.push(a)
+  save()
+  if (biz.google) a.gid = await googleInsert(biz, summary, start, end).catch(e => (console.warn('Google insert failed:', e.message), undefined))
   return finish(`Booked ${req.name} ${label(start, Date.now())}`)
 }
 
@@ -348,7 +351,15 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/state') return json(res, 200, state(ownerId))
     if (url.pathname === '/api/act' && req.method === 'POST') {
       const b = await readBody(req)
-      return json(res, 200, { toast: await act(ownerId, String(b.id), String(b.option)) })
+      try {
+        return json(res, 200, { toast: await act(ownerId, String(b.id), String(b.option)) })
+      } catch (e) {
+        const msg = (e as Error).message
+        console.warn('Action failed:', msg)
+        // Telegram only lets business bots reply in chats the customer wrote to recently.
+        const toast = msg.includes('BUSINESS_PEER_USAGE_MISSING') ? 'Chat too old for Booked. Reply on phone' : `Not sent: ${msg.replace(/^Telegram \w+: /, '').slice(0, 40)}`
+        return json(res, 200, { toast })
+      }
     }
     if (url.pathname === '/api/late' && req.method === 'POST') {
       const b = await readBody(req)
