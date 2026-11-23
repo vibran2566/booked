@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { extname, normalize } from 'node:path'
 import { db, save, bizFor, id, type Biz, type Req, type Appt } from './store.ts'
 import { freeSlots, label, type Interval, type When } from './time.ts'
-import { readMessage } from './ai.ts'
+import { readMessage, aiName } from './ai.ts'
 import { authUrl, finishAuth, googleReady, googleBusy, googleInsert, googleMove, googleDelete } from './google.ts'
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN
@@ -373,5 +373,5 @@ const server = http.createServer(async (req, res) => {
   }
 })
 
-server.listen(PORT, () => console.log(`Booked server on :${PORT} as @${botName}${DEMO ? ' (DEMO data)' : ''} (Claude: ${process.env.ANTHROPIC_API_KEY ? 'on' : 'off, using rules'}, Google: ${googleReady ? 'ready' : 'off'})`))
+server.listen(PORT, () => console.log(`Booked server on :${PORT} as @${botName}${DEMO ? ' (DEMO data)' : ''} (AI: ${aiName}, Google: ${googleReady ? 'ready' : 'off'})`))
 if (!DEMO) poll()

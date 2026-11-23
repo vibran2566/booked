@@ -1,17 +1,23 @@
-import Anthropic from '@anthropic-ai/sdk'
-import { z } from 'zod'
-import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
 import { guessIntent, midnight, nextDays, parseWhen, type Intent, type When } from './time.ts'
 
-const client = process.env.ANTHROPIC_API_KEY ? new Anthropic({ timeout: 8000, maxRetries: 1 }) : null
+const KEY = process.env.OPENAI_API_KEY
+// A small non-reasoning model: answers in well under a second.
+const MODEL = process.env.OPENAI_MODEL ?? 'gpt-4.1-mini'
+export const aiName = KEY ? `OpenAI ${MODEL}` : 'off, using rules'
 
-const Reading = z.object({
-  intent: z.enum(['book', 'move', 'cancel', 'other']),
-  day_offsets: z.array(z.number().int().min(0).max(13)).describe('Days from today the customer means, e.g. [0] today, [1] tomorrow. Empty if no day is mentioned.'),
-  at_time: z.string().nullable().describe('Exact time asked for, 24h HH:MM, or null'),
-  from_time: z.string().nullable().describe('Earliest acceptable time of day, 24h HH:MM, or null'),
-  to_time: z.string().nullable().describe('Latest acceptable time of day, 24h HH:MM, or null'),
-})
+const time = { type: ['string', 'null'], description: '24h HH:MM, or null' }
+const SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['intent', 'day_offsets', 'at_time', 'from_time', 'to_time'],
+  properties: {
+    intent: { type: 'string', enum: ['book', 'move', 'cancel', 'other'] },
+    day_offsets: { type: 'array', items: { type: 'integer' }, description: 'Days from today the customer means, e.g. [0] today, [1] tomorrow. Empty if no day is mentioned.' },
+    at_time: { ...time, description: 'Exact time asked for, 24h HH:MM, or null' },
+    from_time: { ...time, description: 'Earliest acceptable time of day, 24h HH:MM, or null' },
+    to_time: { ...time, description: 'Latest acceptable time of day, 24h HH:MM, or null' },
+  },
+}
 
 const SYSTEM = `You read texts that customers send to a small appointment-based business (barber, trainer, tutor...).
 Several quick messages from one customer are joined with " / ", oldest first. Read them as one conversation: the latest message wins when they change their mind ("actually nvm" means other), and a later message can fill in an earlier one ("move my appt" then "3 is good" is a move to 15:00).
@@ -23,39 +29,48 @@ const toMin = (s: string | null) => {
   return m ? Number(m[1]) * 60 + Number(m[2]) : undefined
 }
 
-// Reads a customer's message(s) into an intent and a time window. Claude Haiku
-// when a key is set (fast enough to feel instant); the rule parser otherwise,
-// and on any failure, so a message is never lost.
+// Reads a customer's message(s) into an intent and a time window with OpenAI when
+// a key is set; the rule parser otherwise, and on any failure, so no message is lost.
 export async function readMessage(text: string, now: number): Promise<{ intent: Intent; when: When }> {
   const rules = { intent: guessIntent(text), when: parseWhen(text, now) }
-  if (!client) return rules
+  if (!KEY) return rules
   try {
     const today = new Date(now).toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })
-    const res = await client.messages.parse({
-      model: 'claude-haiku-5-5',
-      max_tokens: 512,
-      thinking: { type: 'disabled' },
-      output_config: { effort: 'low', format: zodOutputFormat(Reading) },
-      system: SYSTEM,
-      messages: [{ role: 'user', content: `Today is ${today}, time ${new Date(now).toTimeString().slice(0, 5)}.\nMessages: ${text}` }],
+    const r = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${KEY}`, 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(8000),
+      body: JSON.stringify({
+        model: MODEL,
+        messages: [
+          { role: 'system', content: SYSTEM },
+          { role: 'user', content: `Today is ${today}, time ${new Date(now).toTimeString().slice(0, 5)}.\nMessages: ${text}` },
+        ],
+        response_format: { type: 'json_schema', json_schema: { name: 'reading', strict: true, schema: SCHEMA } },
+      }),
     })
-    const r = res.parsed_output
-    if (res.stop_reason === 'refusal' || !r) return rules
+    const j = await r.json()
+    if (!r.ok) throw new Error(j.error?.message ?? `HTTP ${r.status}`)
+    const msg = j.choices[0].message
+    if (msg.refusal || !msg.content) return rules
+    const out = JSON.parse(msg.content) as { intent: Intent; day_offsets: number[]; at_time: string | null; from_time: string | null; to_time: string | null }
+
     const today0 = midnight(now)
-    const days = r.day_offsets.length
-      ? r.day_offsets.map(n => {
+    const offsets = out.day_offsets.filter(n => n >= 0 && n <= 13)
+    const days = offsets.length
+      ? offsets.map(n => {
           const d = new Date(today0)
           d.setDate(d.getDate() + n)
           return d.getTime()
         })
       : nextDays(now, 7)
-    const atMin = toMin(r.at_time)
+    const atMin = toMin(out.at_time)
     const when: When = atMin !== undefined
       ? { days, atMin, fromMin: atMin - 60, toMin: atMin + 120 }
-      : { days, fromMin: toMin(r.from_time), toMin: toMin(r.to_time) }
-    return { intent: r.intent, when }
+      : { days, fromMin: toMin(out.from_time), toMin: toMin(out.to_time) }
+    return { intent: out.intent, when }
   } catch (e) {
-    console.warn('Claude read failed, using rules:', (e as Error).message)
+    console.warn('OpenAI read failed, using rules:', (e as Error).message)
     return rules
   }
 }
