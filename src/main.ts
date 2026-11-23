@@ -11,7 +11,8 @@ import {
 } from '@evenrealities/even_hub_sdk'
 
 // Empty in dev (Vite proxies /api to the server); the server's public URL in a packaged build.
-const API = import.meta.env.VITE_API_BASE ?? ''
+// ?api= points the app at another server, e.g. the demo server on :8788.
+const API = new URLSearchParams(location.search).get('api') ?? import.meta.env.VITE_API_BASE ?? ''
 
 type Option = { id: string; label: string }
 type Request = { id: string; name: string; text: string; intent: string; options: Option[] }
@@ -92,7 +93,7 @@ async function openRequest(r: Request) {
   open = r
   const msg = `${r.name}: "${r.text}"`
   await show('request', {
-    textObject: [text(1, 'msg', 0, 40, msg.length > 66 ? msg.slice(0, 63) + '..."' : msg)],
+    textObject: [text(1, 'msg', 0, 40, msg.length > 58 ? msg.slice(0, 55) + '..."' : msg)],
     listObject: [list(2, 'options', 40, 126, r.options.map(o => o.label))],
   })
 }
@@ -151,17 +152,18 @@ async function onEvent(e: EvenHubEvent) {
   }
 
   if (lst !== OsEventTypeList.CLICK_EVENT) return
-  const picked = e.listEvent?.currentSelectItemName
+  // The host sends only the row index (no name), and drops it when it is 0.
+  const picked = e.listEvent?.currentSelectItemIndex ?? 0
   busy = true
   try {
     if (screen === 'request' && open) {
-      const opt = open.options.find(o => o.label === picked)
+      const opt = open.options[picked]
       if (!opt) return
-      await bridge.textContainerUpgrade(new TextContainerUpgrade({ containerID: 1, containerName: 'msg', content: `${opt.label}…` }))
+      await bridge.textContainerUpgrade(new TextContainerUpgrade({ containerID: 1, containerName: 'msg', content: `${opt.label}...` }))
       const { toast } = await api<{ toast: string }>('/api/act', { id: open.id, option: opt.id })
       flash(toast)
     } else if (screen === 'late') {
-      const minutes = LATE.find(m => picked === `${m} min late`)
+      const minutes = LATE[picked] // the row after the last one is "Back"
       if (minutes) flash((await api<{ toast: string }>('/api/late', { minutes })).toast)
     }
     state = await api<State>('/api/state')

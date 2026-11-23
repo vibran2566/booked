@@ -44,7 +44,7 @@ type Data = {
   offset: number // Telegram getUpdates offset
 }
 
-const FILE = 'data/store.json'
+const FILE = process.env.STORE ?? 'data/store.json'
 
 // shortcut: one JSON file rewritten on every change; move to SQLite if more than a few businesses use it.
 function load(): Data {

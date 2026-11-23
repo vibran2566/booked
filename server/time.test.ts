@@ -43,6 +43,11 @@ test('freeSlots never offers past times today', () => {
   assert.deepEqual(slots, [at(25, 10, 15)])
 })
 
+test('freeSlots honours "after" for moves to later', () => {
+  const slots = freeSlots({ when: { days: [at(26, 0)] }, busy: [], hours, slotMin: 45, now, limit: 1, after: at(26, 15, 10) })
+  assert.deepEqual(slots, [at(26, 15, 15)])
+})
+
 test('guessIntent', () => {
   assert.equal(guessIntent('can I come Thursday after 5?'), 'book')
   assert.equal(guessIntent("sorry I can't make it tomorrow"), 'cancel')

@@ -1,0 +1,64 @@
+// npm run demo: writes sample data to data/demo.json and starts a server on :8788 that
+// never touches Telegram. Open the app with ?api=http://127.0.0.1:8788&token=demo
+import { writeFileSync, mkdirSync } from 'node:fs'
+import { freeSlots, guessIntent, parseWhen, type Hours } from './time.ts'
+
+const MIN = 60_000
+const now = Date.now()
+const T = Math.floor(now / (15 * MIN)) * 15 * MIN
+const ownerId = 1
+const hours: Hours = { open: 8 * 60, close: 21 * 60, days: [0, 1, 2, 3, 4, 5, 6] }
+const tomorrowAt = (h: number, m = 0) => {
+  const d = new Date(now)
+  d.setDate(d.getDate() + 1)
+  d.setHours(h, m, 0, 0)
+  return d.getTime()
+}
+
+let n = 0
+const appt = (name: string, chatId: number, start: number, len = 45) =>
+  ({ id: `a${++n}`, ownerId, chatId, via: 'business', name, start, end: start + len * MIN, status: 'booked' })
+
+const appts = [
+  appt('Dan', 101, T - 20 * MIN), // in the chair now
+  appt('Maria', 102, T + 30 * MIN),
+  appt('Alex', 103, T + 90 * MIN), // 15-min gap before: too short for a slot
+  appt('Sam', 104, T + 180 * MIN), // 45-min gap before: exactly one slot
+  appt('Chris', 105, tomorrowAt(10)),
+  appt('Lee', 106, tomorrowAt(16)),
+  appt('Nina', 107, tomorrowAt(17, 30)),
+]
+
+const req = (name: string, chatId: number, text: string, minsAgo: number) => {
+  const intent = guessIntent(text)
+  const moving = intent === 'move' ? appts.find(a => a.chatId === chatId) : undefined
+  const after = moving && /\blater\b/.test(text) ? moving.start + 15 * MIN : undefined
+  const slots =
+    intent === 'book' || intent === 'move'
+      ? freeSlots({ when: parseWhen(text, now), busy: appts.filter(a => a !== moving), hours, slotMin: 45, now, limit: 3, after })
+      : []
+  return { id: `r${chatId}`, ownerId, chatId, via: 'business', name, text, at: now - minsAgo * MIN, intent, slots, status: 'new' }
+}
+
+const data = {
+  biz: { [ownerId]: { ownerId, name: "Vibran's Barbershop", connId: 'demo', hours, slotMin: 45 } },
+  reqs: [
+    req('Jordan', 201, 'any chance tomorrow after 4?', 9),
+    req('Maria', 102, 'running behind, can we move my appointment to later today?', 6),
+    req('Chris', 105, "so sorry, can't make it tomorrow, need to cancel", 4),
+    req('Priya', 202, 'how much is a beard trim?', 2),
+  ],
+  appts,
+  devices: { demo: ownerId },
+  pairs: {},
+  customers: {},
+  oauth: {},
+  offset: 0,
+}
+
+mkdirSync('data', { recursive: true })
+writeFileSync('data/demo.json', JSON.stringify(data, null, 1))
+process.env.STORE = 'data/demo.json'
+process.env.DEMO = '1'
+process.env.PORT ??= '8788'
+await import('./main.ts')

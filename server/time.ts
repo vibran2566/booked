@@ -36,6 +36,7 @@ export function freeSlots(o: {
   now: number
   limit: number
   leadMin?: number
+  after?: number // no slot may start before this (e.g. "later" when moving)
 }): number[] {
   const out: number[] = []
   const lead = (o.leadMin ?? 15) * MIN
@@ -49,7 +50,7 @@ export function freeSlots(o: {
       return d.getTime()
     }
     let start = at(fromMin)
-    const earliest = o.now + lead
+    const earliest = Math.max(o.now + lead, o.after ?? 0)
     if (start < earliest) start = at(Math.ceil((earliest - day) / (15 * MIN)) * 15)
     const last = at(toMin)
     while (start + o.slotMin * MIN <= last) {

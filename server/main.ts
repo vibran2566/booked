@@ -1,4 +1,6 @@
 import http from 'node:http'
+import { readFile } from 'node:fs/promises'
+import { extname, normalize } from 'node:path'
 import { db, save, bizFor, id, type Biz, type Req, type Appt } from './store.ts'
 import { freeSlots, label, type Interval, type When } from './time.ts'
 import { readMessage } from './ai.ts'
@@ -7,6 +9,8 @@ import { authUrl, finishAuth, googleReady, googleBusy, googleInsert, googleMove,
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN
 if (!TOKEN) throw new Error('Set TELEGRAM_BOT_TOKEN in .env')
 const PORT = Number(process.env.PORT ?? 8787)
+// Demo mode (npm run demo): sample data, no Telegram polling, replies are logged instead of sent.
+const DEMO = process.env.DEMO === '1'
 const MIN = 60_000
 const DAY = 24 * 60 * MIN
 
@@ -25,7 +29,8 @@ async function tg(method: string, params: object = {}): Promise<any> {
 
 const botName: string = (await tg('getMe')).username
 
-function send(biz: Biz, chatId: number, via: 'business' | 'bot', text: string) {
+async function send(biz: Biz, chatId: number, via: 'business' | 'bot', text: string) {
+  if (DEMO) return console.log(`[demo] to ${chatId}: ${text}`)
   if (via === 'business' && !biz.connId) throw new Error('Telegram Business is not connected')
   return tg('sendMessage', via === 'business' ? { business_connection_id: biz.connId, chat_id: chatId, text } : { chat_id: chatId, text })
 }
@@ -58,11 +63,14 @@ async function busyTimes(biz: Biz, from: number, to: number, skipAppt?: string):
   return [...mine, ...google]
 }
 
-async function slotsFor(biz: Biz, when: When, skipAppt?: string): Promise<number[]> {
+async function slotsFor(biz: Biz, when: When, moving?: Appt, text = ''): Promise<number[]> {
   const from = Math.min(...when.days)
   const to = Math.max(...when.days) + DAY
-  const busy = await busyTimes(biz, from, to, skipAppt)
-  return freeSlots({ when, busy, hours: biz.hours, slotMin: biz.slotMin, now: Date.now(), limit: 3 })
+  const busy = await busyTimes(biz, from, to, moving?.id)
+  const after = moving && /\blater\b/i.test(text) ? moving.start + 15 * MIN : undefined
+  return freeSlots({ when, busy, hours: biz.hours, slotMin: biz.slotMin, now: Date.now(), limit: 4, after })
+    .filter(t => t !== moving?.start) // offering their current time is not a move
+    .slice(0, 3)
 }
 
 const upcoming = (ownerId: number, chatId: number) =>
@@ -79,7 +87,7 @@ async function onCustomer(biz: Biz, chatId: number, via: Req['via'], name: strin
   const full = prev ? `${prev.text} / ${text}` : text
   const { intent, when } = await readMessage(full, Date.now())
   const appt = upcoming(biz.ownerId, chatId)
-  const slots = intent === 'book' || intent === 'move' ? await slotsFor(biz, when, intent === 'move' ? appt?.id : undefined) : []
+  const slots = intent === 'book' || intent === 'move' ? await slotsFor(biz, when, intent === 'move' ? appt : undefined, full) : []
   db.reqs.push({ id: id(), ownerId: biz.ownerId, chatId, via, name, text: full, at: Date.now(), intent, slots, status: 'new' })
   save()
   console.log(`[${biz.name}] ${name}: "${full}" -> ${intent}, ${slots.length} slots`)
@@ -247,7 +255,7 @@ async function act(ownerId: number, reqId: string, option: string): Promise<stri
   const moving = req.intent === 'move' && appt ? appt : undefined
   const clash = (await busyTimes(biz, start, end, moving?.id)).some(b => b.start < end && b.end > start)
   if (clash) {
-    req.slots = await slotsFor(biz, { days: [new Date(start).setHours(0, 0, 0, 0)] }, moving?.id)
+    req.slots = await slotsFor(biz, { days: [new Date(start).setHours(0, 0, 0, 0)] }, moving, req.text)
     save()
     return 'Slot just got taken. Pick another'
   }
@@ -301,6 +309,19 @@ async function readBody(req: http.IncomingMessage): Promise<any> {
   return s ? JSON.parse(s) : {}
 }
 
+// Serves the built glasses app (npm run build -> dist/), so phone and simulator need only this server.
+const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml' }
+async function serveApp(path: string, res: http.ServerResponse) {
+  const file = normalize(path === '/' ? '/index.html' : path)
+  if (file.includes('..')) return json(res, 400, { error: 'Bad path' })
+  try {
+    const body = await readFile(`dist${file}`)
+    res.writeHead(200, { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-cache' }).end(body)
+  } catch {
+    json(res, 404, { error: 'Not found (run npm run build?)' })
+  }
+}
+
 const server = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type')
@@ -318,6 +339,8 @@ const server = http.createServer(async (req, res) => {
       const p = db.pairs[url.searchParams.get('id') ?? '']
       return json(res, p ? 200 : 404, { token: p?.token ?? null })
     }
+
+    if (!url.pathname.startsWith('/api/')) return serveApp(url.pathname, res)
 
     const ownerId = db.devices[(req.headers.authorization ?? '').replace(/^Bearer /, '')]
     if (!ownerId || !db.biz[ownerId]) return json(res, 401, { error: 'Not linked' })
@@ -338,5 +361,5 @@ const server = http.createServer(async (req, res) => {
   }
 })
 
-server.listen(PORT, () => console.log(`Booked server on :${PORT} as @${botName} (Claude: ${process.env.ANTHROPIC_API_KEY ? 'on' : 'off, using rules'}, Google: ${googleReady ? 'ready' : 'off'})`))
-poll()
+server.listen(PORT, () => console.log(`Booked server on :${PORT} as @${botName}${DEMO ? ' (DEMO data)' : ''} (Claude: ${process.env.ANTHROPIC_API_KEY ? 'on' : 'off, using rules'}, Google: ${googleReady ? 'ready' : 'off'})`))
+if (!DEMO) poll()
