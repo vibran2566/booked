@@ -16,12 +16,16 @@ const API = new URLSearchParams(location.search).get('api') ?? import.meta.env.V
 
 type Option = { id: string; label: string }
 type Request = { id: string; name: string; text: string; intent: string; options: Option[] }
+// One appointment or blocked time in the schedule; late: it's in the chair or next.
+type Appt = { id: string; name: string; when: string; row: string; block: boolean; late: boolean }
 type State = {
   name: string
   now?: { name: string; until: string }
   next?: { name: string; at: string }
+  left: number // customers still to come today
   requests: Request[]
-  schedule: string[]
+  days: { label: string; appts: Appt[] }[] // the next 7 days
+  walkIn?: string // the slot a walk-in would take today
   pending?: { id: string; label: string; sendAt: number } // held for undo, not sent yet
   notice?: { text: string; at: number } // result of the last action that went out
   serverNow: number
@@ -66,11 +70,14 @@ const list = (id: number, name: string, y: number, rows: number, items: string[]
     itemContainer: new ListItemContainerProperty({ itemCount: items.length, itemName: items, itemWidth: W, isItemSelectBorderEn: 1 }),
   })
 
-type Screen = 'home' | 'request' | 'late' | 'schedule' | 'pair'
+type Screen = 'home' | 'request' | 'late' | 'days' | 'day' | 'appt' | 'move' | 'pair'
 let screen: Screen | null = null
 let state: State | null = null
 let skew = 0 // server clock minus ours, for the undo countdown
 let open: Request | null = null
+let day = 0 // the schedule day open
+let dayAppts: Appt[] = [] // as shown when the day opened; later polls don't redraw it
+let appt: Appt | null = null // the appointment open in the schedule (or the late screen's target)
 let rows: Option[] = [] // the list rows on screen; clicks arrive as a row index
 let statusShown = ''
 let rowsShown = ''
@@ -110,8 +117,9 @@ function status(s: State): string {
     return secs > 0 ? `${s.pending.label} in ${secs}s` : `${s.pending.label}...`
   }
   if (Date.now() < toastUntil) return toast
-  if (s.now) return `${s.now.name} until ${s.now.until}`
-  return s.next ? `Next: ${s.next.name} · ${s.next.at}` : 'Nothing booked next'
+  const left = s.left ? ` · ${s.left} left today` : ''
+  if (s.now) return `${s.now.name} until ${s.now.until}${left}`
+  return s.next ? `Next: ${s.next.name} · ${s.next.at}${left}` : 'Nothing booked next'
 }
 
 function homeRows(s: State): Option[] {
@@ -155,22 +163,58 @@ async function openRequest(r: Request) {
 }
 
 const LATE = [5, 10, 15]
-async function openLate() {
+// target: an appointment picked in the schedule; null: whoever is in the chair or next.
+async function openLate(target: Appt | null) {
+  appt = target
   rows = LATE.map(m => ({ id: String(m), label: `${m} min late` }))
-  const who = state?.now?.name ?? state?.next?.name ?? 'your next client'
+  const who = target?.name ?? state?.now?.name ?? state?.next?.name ?? 'your next client'
   await show('late', {
     textObject: [text(1, 'late', 0, 40, `Tell ${who} you're running late:`)],
     listObject: [list(2, 'late-options', 40, rows.length, rows.map(o => o.label))],
   })
 }
 
-// The schedule can be longer than the view; that list scrolls, which is fine for reading.
-async function openSchedule() {
-  const items = state?.schedule.length ? state.schedule : ['Nothing booked']
-  rows = items.map(label => ({ id: 'back', label }))
-  await show('schedule', {
-    textObject: [text(1, 'sched', 0, 40, `Schedule · ${state?.schedule.length ?? 0} booked · tap to close`)],
-    listObject: [list(2, 'sched-list', 40, Math.min(items.length, 5), items)],
+// ---------- Schedule: days -> a day's appointments -> what to do with one ----------
+// The day lists can be longer than the view; they scroll, which is fine for browsing.
+
+async function openDays() {
+  rows = state!.days.map((d, i) => ({ id: String(i), label: d.label }))
+  await show('days', {
+    textObject: [text(1, 'title', 0, 40, 'Schedule · next 7 days')],
+    listObject: [list(2, 'days', 40, 5, rows.map(o => o.label))],
+  })
+}
+
+async function openDay(i: number) {
+  day = i
+  const d = state!.days[i]
+  dayAppts = d.appts
+  rows = d.appts.map(a => ({ id: a.id, label: a.row }))
+  if (i === 0 && state!.walkIn) rows.unshift({ id: 'walkin', label: `+ Walk-in at ${state!.walkIn}` })
+  if (!rows.length) rows = [{ id: 'back', label: 'Nothing booked' }]
+  await show('day', {
+    textObject: [text(1, 'title', 0, 40, d.label)],
+    listObject: [list(2, 'day', 40, Math.min(rows.length, 5), rows.map(o => o.label))],
+  })
+}
+
+async function openAppt(a: Appt) {
+  appt = a
+  rows = a.block
+    ? [{ id: 'cancel', label: 'Remove from schedule' }]
+    : [{ id: 'move', label: 'Ask to move' }, { id: 'cancel', label: 'Cancel' }, ...(a.late ? [{ id: 'late', label: 'Running late' }] : [])]
+  await show('appt', {
+    textObject: [text(1, 'title', 0, 40, `${a.name} · ${a.when}`)],
+    listObject: [list(2, 'appt', 40, rows.length, rows.map(o => o.label))],
+  })
+}
+
+async function openMove(a: Appt) {
+  const { slots } = await api<{ slots: { start: number; label: string }[] }>(`/api/appt/slots?id=${a.id}`)
+  rows = slots.length ? slots.map(t => ({ id: String(t.start), label: t.label })) : [{ id: 'back', label: 'No free times nearby' }]
+  await show('move', {
+    textObject: [text(1, 'title', 0, 40, `Ask ${a.name} to move to:`)],
+    listObject: [list(2, 'move', 40, rows.length, rows.map(o => o.label))],
   })
 }
 
@@ -205,7 +249,11 @@ async function onEvent(e: EvenHubEvent) {
   if (busy) return
 
   if (types.includes(OsEventTypeList.DOUBLE_CLICK_EVENT)) {
+    // Back one level; from home, exit.
     if (screen === 'home' || screen === 'pair') await bridge.shutDownPageContainer(1)
+    else if (screen === 'day') await openDays()
+    else if (screen === 'appt') await openDay(day)
+    else if ((screen === 'move' || screen === 'late') && appt) await openAppt(appt)
     else await renderHome()
     return
   }
@@ -218,8 +266,8 @@ async function onEvent(e: EvenHubEvent) {
   try {
     if (screen === 'home') {
       if (opt.id === 'requests' && state?.requests[0]) return void (await openRequest(state.requests[0]))
-      if (opt.id === 'schedule') return void (await openSchedule())
-      if (opt.id === 'late') return void (await openLate())
+      if (opt.id === 'schedule') return void (await openDays())
+      if (opt.id === 'late') return void (await openLate(null))
       if (opt.id === 'undo' && state?.pending) flash((await api<{ toast: string }>('/api/undo', { id: state.pending.id })).toast)
     } else if (screen === 'request' && open) {
       // Held for 5 s on the server; home shows the countdown and an Undo button.
@@ -227,7 +275,25 @@ async function onEvent(e: EvenHubEvent) {
       open = null
       if (r.toast) flash(r.toast)
     } else if (screen === 'late') {
-      const r = await api<{ toast?: string }>('/api/late', { minutes: Number(opt.id) })
+      const r = await api<{ toast?: string }>(appt ? '/api/appt/late' : '/api/late', { id: appt?.id, minutes: Number(opt.id) })
+      if (r.toast) flash(r.toast)
+    } else if (screen === 'days') {
+      return void (await openDay(Number(opt.id)))
+    } else if (screen === 'day') {
+      const a = dayAppts.find(a => a.id === opt.id)
+      if (a) return void (await openAppt(a))
+      if (opt.id === 'back') return void (await openDays())
+      const r = await api<{ toast?: string }>('/api/walkin', {})
+      if (r.toast) flash(r.toast)
+    } else if ((screen === 'appt' || screen === 'move') && appt) {
+      if (opt.id === 'move') return void (await openMove(appt))
+      if (opt.id === 'late') return void (await openLate(appt))
+      if (opt.id === 'back') return void (await openAppt(appt))
+      // Cancel, or a time picked on the move screen: held 5 s like everything else.
+      const r =
+        screen === 'appt'
+          ? await api<{ toast?: string }>('/api/appt/cancel', { id: appt.id })
+          : await api<{ toast?: string }>('/api/appt/propose', { id: appt.id, start: Number(opt.id) })
       if (r.toast) flash(r.toast)
     }
     await refresh()

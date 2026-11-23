@@ -2,7 +2,8 @@ import http from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { extname, normalize } from 'node:path'
 import { db, save, bizFor, id, type Biz, type Req, type Appt } from './store.ts'
-import { label, pickSlots, spoken as spokenAt, type Interval, type When } from './time.ts'
+import { label, midnight, pickSlots, spoken as spokenAt, type Interval, type When } from './time.ts'
+import { scheduleDays, moveSlots, walkInSlot, moveText, cancelText } from './schedule.ts'
 import { aiName } from './ai.ts'
 import { planRequest, cardText, cardName } from './plan.ts'
 import { authUrl, finishAuth, googleReady, googleBusy, googleInsert, googleMove, googleDelete } from './google.ts'
@@ -62,7 +63,8 @@ async function busyTimes(biz: Biz, from: number, to: number, skipAppt?: string):
 }
 
 async function slotsFor(biz: Biz, when: When, moving?: Appt, text = ''): Promise<number[]> {
-  const busy = await busyTimes(biz, Math.min(...when.days), Math.max(...when.days) + DAY, moving?.id)
+  // 8 extra days: freeSlots rolls over to the next week when the asked days are full.
+  const busy = await busyTimes(biz, Math.min(...when.days), Math.max(...when.days) + 8 * DAY, moving?.id)
   return pickSlots({ when, busy, hours: biz.hours, slotMin: biz.slotMin, now: Date.now(), moving, text })
 }
 
@@ -254,15 +256,13 @@ function state(ownerId: number) {
   const biz = db.biz[ownerId]
   const now = Date.now()
   const mine = booked(ownerId).sort((a, b) => a.start - b.start)
-  const cur = mine.find(a => a.start <= now && a.end > now)
-  const next = mine.find(a => a.start > now)
+  const people = mine.filter(a => !a.kind) // blocked time isn't "with a client" or "next"
+  const cur = people.find(a => a.start <= now && a.end > now)
+  const next = people.find(a => a.start > now)
+  const walkIn = walkInSlot(mine, biz.hours, biz.slotMin, now)
   const held = [...pending.values()].filter(p => p.ownerId === ownerId)
   const heldReqs = new Set(held.map(p => p.reqId))
   const latest = held.sort((a, b) => b.sendAt - a.sendAt)[0]
-  const schedule = mine
-    .filter(a => a.end > now)
-    .slice(0, 20)
-    .map(a => (a === cur ? `Now: ${cardName(a.name)} until ${hm(a.end)}` : `${label(a.start, now)}  ${cardName(a.name)}`))
   const requests = db.reqs
     .filter(r => r.ownerId === ownerId && r.status === 'new' && !heldReqs.has(r.id))
     .sort((a, b) => a.at - b.at)
@@ -277,9 +277,11 @@ function state(ownerId: number) {
   return {
     name: biz.name,
     now: cur && { name: cardName(cur.name), until: hm(cur.end) },
-    next: next && { name: cardName(next.name), at: label(next.start, now) },
+    next: next && { name: cardName(next.name), at: midnight(next.start) === midnight(now) ? hm(next.start) : label(next.start, now) },
+    left: people.filter(a => a.start > now && midnight(a.start) === midnight(now)).length,
     requests,
-    schedule,
+    days: scheduleDays(mine, biz.hours, now).map(d => ({ ...d, appts: d.appts.slice(0, 20) })), // a glasses list holds 20 rows
+    walkIn: walkIn && hm(walkIn),
     pending: latest && { id: latest.id, label: latest.label, sendAt: latest.sendAt },
     notice: notices.get(ownerId),
     serverNow: now, // the glasses count down against this, not their own clock
@@ -347,14 +349,94 @@ async function act(ownerId: number, reqId: string, option: string): Promise<stri
   return finish(`Booked ${req.name} ${label(start, Date.now())}`)
 }
 
-async function late(ownerId: number, minutes: number): Promise<string> {
-  const biz = db.biz[ownerId]
-  const next = booked(ownerId)
-    .filter(a => a.start > Date.now() - 15 * MIN && !a.kind)
+// The appointment "Running late" is about: the one in the chair (up to 15 min in) or the next.
+const nextUp = (ownerId: number) =>
+  booked(ownerId)
+    .filter(a => !a.kind && a.start > Date.now() - 15 * MIN)
     .sort((a, b) => a.start - b.start)[0]
+
+async function late(ownerId: number, minutes: number, next = nextUp(ownerId)): Promise<string> {
+  const biz = db.biz[ownerId]
   if (!next) return 'No upcoming appointment'
   await send(biz, next.chatId, next.via, `Running about ${minutes} min late, sorry! See you around ${hm(next.start + minutes * MIN)}.`)
   return `Told ${next.name}: ${minutes} min late`
+}
+
+// ---------- Owner-started changes from the glasses schedule ----------
+// Like act(), every one that reaches a customer is held UNDO_MS, and messages them
+// before the calendar changes.
+
+const clashes = async (biz: Biz, start: number, end: number, skip?: string) =>
+  (await busyTimes(biz, start, end, skip)).some(b => b.start < end && b.end > start)
+
+function drop(biz: Biz, a: Appt) {
+  a.status = 'cancelled'
+  save()
+  if (a.gid && biz.google) googleDelete(biz, a.gid).catch(e => console.warn('Google delete failed:', e.message))
+}
+
+async function apptAction(ownerId: number, action: string, b: any) {
+  const biz = db.biz[ownerId]
+  const a = db.appts.find(x => x.id === String(b.id) && x.ownerId === ownerId && x.status === 'booked')
+  if (!a) return { toast: 'Appointment not found' }
+  const name = cardName(a.name)
+  const now = Date.now()
+
+  if (action === 'slots') {
+    const day = midnight(a.start)
+    const busy = await busyTimes(biz, day, day + 8 * DAY, a.id) // the same day, or the week after when it's full
+    return { slots: moveSlots(a, busy, biz.hours, biz.slotMin, now).map(t => ({ start: t, label: label(t, now) })) }
+  }
+  if (a.kind) {
+    if (action !== 'cancel') return { toast: 'Blocked time has no customer' }
+    return { pending: hold(ownerId, `Removing ${name} ${hm(a.start)}`, undefined, async () => (drop(biz, a), `Removed ${name}`)) }
+  }
+  if (action === 'cancel') {
+    return {
+      pending: hold(ownerId, `Cancelling ${name} ${label(a.start, now)}`, undefined, async () => {
+        if (a.status !== 'booked') return 'Already cancelled'
+        await send(biz, a.chatId, a.via, cancelText(a.start, Date.now()))
+        drop(biz, a)
+        return `Cancelled ${name}`
+      }),
+    }
+  }
+  if (action === 'propose') {
+    const start = Number(b.start)
+    if (!(start > now)) return { toast: 'Pick a time' }
+    if (await clashes(biz, start, start + biz.slotMin * MIN, a.id)) return { toast: 'Slot just got taken' }
+    return {
+      pending: hold(ownerId, `Asking ${name} to move to ${label(start, now)}`, undefined, async () => {
+        if (a.status !== 'booked') return 'Already cancelled'
+        await send(biz, a.chatId, a.via, moveText(a.name, a.start, start, Date.now()))
+        // The booking stays put until they answer; their reply arrives as a normal request.
+        a.proposed = { start, at: Date.now() }
+        save()
+        return `Asked ${name} to move`
+      }),
+    }
+  }
+  const minutes = Math.min(60, Math.max(1, Number(b.minutes) || 10))
+  return { pending: hold(ownerId, `Telling ${name} ${minutes} min late`, undefined, () => late(ownerId, minutes, a)) }
+}
+
+// A walk-in takes the next free slot today, so Booked stops offering it.
+async function walkIn(ownerId: number) {
+  const biz = db.biz[ownerId]
+  const now = Date.now()
+  const start = walkInSlot(await busyTimes(biz, midnight(now), midnight(now) + DAY), biz.hours, biz.slotMin, now)
+  if (!start) return { toast: 'No free slot left today' }
+  const end = start + biz.slotMin * MIN
+  return {
+    pending: hold(ownerId, `Blocking ${hm(start)} for a walk-in`, undefined, async () => {
+      if (await clashes(biz, start, end)) return 'Slot just got taken'
+      const a: Appt = { id: id(), ownerId, chatId: 0, via: 'bot', name: 'Walk-in', start, end, made: Date.now(), status: 'booked', kind: 'block' }
+      db.appts.push(a)
+      if (biz.google) a.gid = await googleInsert(biz, 'Walk-in (Booked)', start, end).catch(e => (console.warn('Google insert failed:', e.message), undefined))
+      save()
+      return `Walk-in blocked ${hm(start)}`
+    }),
+  }
 }
 
 function newPair() {
@@ -430,10 +512,14 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/late' && req.method === 'POST') {
       const b = await readBody(req)
       const minutes = Math.min(60, Math.max(1, Number(b.minutes) || 10))
-      const next = booked(ownerId).filter(a => a.start > Date.now() - 15 * MIN && !a.kind).sort((a, b) => a.start - b.start)[0]
+      const next = nextUp(ownerId)
       if (!next) return json(res, 200, { toast: "No upcoming appointment" })
       return json(res, 200, { pending: hold(ownerId, `Telling ${cardName(next.name)} ${minutes} min late`, undefined, () => late(ownerId, minutes)) })
     }
+    if (url.pathname === '/api/appt/slots') return json(res, 200, await apptAction(ownerId, 'slots', { id: url.searchParams.get('id') }))
+    const appt = req.method === 'POST' && url.pathname.match(/^\/api\/appt\/(cancel|propose|late)$/)
+    if (appt) return json(res, 200, await apptAction(ownerId, appt[1], await readBody(req)))
+    if (url.pathname === '/api/walkin' && req.method === 'POST') return json(res, 200, await walkIn(ownerId))
     if (url.pathname === '/api/undo' && req.method === 'POST') {
       const b = await readBody(req)
       return json(res, 200, { toast: undo(ownerId, String(b.id)) })

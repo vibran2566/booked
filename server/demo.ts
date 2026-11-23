@@ -8,26 +8,38 @@ const MIN = 60_000
 const now = Date.now()
 const T = Math.floor(now / (15 * MIN)) * 15 * MIN
 const ownerId = 1
-const hours: Hours = { open: 8 * 60, close: 21 * 60, days: [0, 1, 2, 3, 4, 5, 6] }
-const tomorrowAt = (h: number, m = 0) => {
+// Open every day but one five days out, so the schedule shows a day off whenever the demo runs.
+const hours: Hours = { open: 8 * 60, close: 21 * 60, days: [0, 1, 2, 3, 4, 5, 6].filter(d => d !== (new Date(now).getDay() + 5) % 7) }
+const dayAt = (days: number, h: number, m = 0) => {
   const d = new Date(now)
-  d.setDate(d.getDate() + 1)
+  d.setDate(d.getDate() + days)
   d.setHours(h, m, 0, 0)
   return d.getTime()
 }
+const tomorrowAt = (h: number, m = 0) => dayAt(1, h, m)
 
 let n = 0
-const appt = (name: string, chatId: number, start: number, len = 45) =>
-  ({ id: `a${++n}`, ownerId, chatId, via: 'business', name, start, end: start + len * MIN, status: 'booked' })
+const appt = (name: string, chatId: number, start: number, len = 45, extra = {}) =>
+  ({ id: `a${++n}`, ownerId, chatId, via: 'business', name, start, end: start + len * MIN, status: 'booked', ...extra })
+const block = (name: string, start: number, len: number) => appt(name, 0, start, len, { kind: 'block' })
 
 const appts = [
   appt('Dan', 101, T - 20 * MIN), // in the chair now
   appt('Maria', 102, T + 30 * MIN),
   appt('Alex', 103, T + 90 * MIN), // 15-min gap before: too short for a slot
   appt('Sam', 104, T + 180 * MIN), // 45-min gap before: exactly one slot
+  block('Break', T + 225 * MIN, 30),
   appt('Chris', 105, tomorrowAt(10)),
-  appt('Lee', 106, tomorrowAt(16)),
+  block('Lunch', tomorrowAt(13), 60),
+  appt('Lee', 106, tomorrowAt(16), 45, { proposed: { start: tomorrowAt(15), at: now - 30 * MIN } }), // asked to move, no answer yet
   appt('Nina', 107, tomorrowAt(17, 30)),
+  appt('Kofi', 109, dayAt(2, 9, 30)),
+  appt('Lucia', 110, dayAt(2, 14)),
+  appt('Ivan', 111, dayAt(3, 11)),
+  appt('Ana', 112, dayAt(3, 12)),
+  appt('Tom', 113, dayAt(3, 18, 15)),
+  appt('Zoe', 114, dayAt(4, 10, 45)),
+  appt('Ben', 115, dayAt(6, 16)),
 ]
 
 const req = (name: string, chatId: number, text: string, minsAgo: number) => {
