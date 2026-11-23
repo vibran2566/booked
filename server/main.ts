@@ -194,14 +194,73 @@ async function poll() {
 
 // ---------- Glasses API ----------
 
+// ---------- Undo: every action waits UNDO_MS before anything reaches the customer ----------
+
+const UNDO_MS = 5000
+type Pending = { id: string; ownerId: number; reqId?: string; label: string; sendAt: number; run: () => Promise<string>; timer?: ReturnType<typeof setTimeout> }
+const pending = new Map<string, Pending>()
+const notices = new Map<number, { text: string; at: number }>() // last result per owner, flashed on the glasses
+
+function friendly(e: unknown): string {
+  const msg = (e as Error).message
+  // Telegram only lets business bots reply in chats the customer wrote to recently.
+  if (msg.includes('BUSINESS_PEER_USAGE_MISSING')) return 'Chat too old for Booked. Reply on phone'
+  return `Not sent: ${msg.replace(/^Telegram \w+: /, '').slice(0, 40)}`
+}
+
+// shortcut: held actions live in memory, so a server restart during the 5 s drops them (nothing is sent); persist them if restarts become common.
+function hold(ownerId: number, label: string, reqId: string | undefined, run: () => Promise<string>) {
+  const p: Pending = { id: id(), ownerId, reqId, label, sendAt: Date.now() + UNDO_MS, run }
+  p.timer = setTimeout(async () => {
+    pending.delete(p.id)
+    let text: string
+    try {
+      text = await p.run()
+    } catch (e) {
+      console.warn('Action failed:', (e as Error).message)
+      text = friendly(e)
+    }
+    notices.set(ownerId, { text, at: Date.now() })
+  }, UNDO_MS)
+  pending.set(p.id, p)
+  return { id: p.id, label, sendAt: p.sendAt }
+}
+
+function undo(ownerId: number, pendingId: string): string {
+  const p = pending.get(pendingId)
+  if (!p || p.ownerId !== ownerId) return 'Too late to undo'
+  clearTimeout(p.timer)
+  pending.delete(pendingId)
+  return 'Undone'
+}
+
+// What the glasses say during the undo window.
+function describe(ownerId: number, reqId: string, option: string): string | undefined {
+  const req = db.reqs.find(r => r.id === reqId && r.ownerId === ownerId && r.status === 'new')
+  if (!req) return undefined
+  const name = cardName(req.name)
+  if (option === 'busy') return `Busy reply to ${name}`
+  if (option === 'cancel') return `Cancelling ${name}`
+  if (option === 'confirm') return `Confirming ${name}`
+  const start = Number(option.startsWith('slot:') && option.slice(5))
+  if (start) return `${req.intent === 'move' ? 'Moving' : 'Booking'} ${name} ${label(start, Date.now())}`
+}
+
 function state(ownerId: number) {
   const biz = db.biz[ownerId]
   const now = Date.now()
   const mine = booked(ownerId).sort((a, b) => a.start - b.start)
   const cur = mine.find(a => a.start <= now && a.end > now)
   const next = mine.find(a => a.start > now)
+  const held = [...pending.values()].filter(p => p.ownerId === ownerId)
+  const heldReqs = new Set(held.map(p => p.reqId))
+  const latest = held.sort((a, b) => b.sendAt - a.sendAt)[0]
+  const schedule = mine
+    .filter(a => a.end > now)
+    .slice(0, 20)
+    .map(a => (a === cur ? `Now: ${cardName(a.name)} until ${hm(a.end)}` : `${label(a.start, now)}  ${cardName(a.name)}`))
   const requests = db.reqs
-    .filter(r => r.ownerId === ownerId && r.status === 'new')
+    .filter(r => r.ownerId === ownerId && r.status === 'new' && !heldReqs.has(r.id))
     .sort((a, b) => a.at - b.at)
     .map(r => {
       const options: { id: string; label: string }[] = r.slots.slice(0, r.already ? 2 : 3).map(t => ({ id: `slot:${t}`, label: label(t, now) }))
@@ -216,6 +275,10 @@ function state(ownerId: number) {
     now: cur && { name: cardName(cur.name), until: hm(cur.end) },
     next: next && { name: cardName(next.name), at: label(next.start, now) },
     requests,
+    schedule,
+    pending: latest && { id: latest.id, label: latest.label, sendAt: latest.sendAt },
+    notice: notices.get(ownerId),
+    serverNow: now, // the glasses count down against this, not their own clock
   }
 }
 
@@ -353,19 +416,22 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/state') return json(res, 200, state(ownerId))
     if (url.pathname === '/api/act' && req.method === 'POST') {
       const b = await readBody(req)
-      try {
-        return json(res, 200, { toast: await act(ownerId, String(b.id), String(b.option)) })
-      } catch (e) {
-        const msg = (e as Error).message
-        console.warn('Action failed:', msg)
-        // Telegram only lets business bots reply in chats the customer wrote to recently.
-        const toast = msg.includes('BUSINESS_PEER_USAGE_MISSING') ? 'Chat too old for Booked. Reply on phone' : `Not sent: ${msg.replace(/^Telegram \w+: /, '').slice(0, 40)}`
-        return json(res, 200, { toast })
-      }
+      const [reqId, option] = [String(b.id), String(b.option)]
+      if (option === 'skip') return json(res, 200, { toast: await act(ownerId, reqId, option) }) // sends nothing
+      const what = describe(ownerId, reqId, option)
+      if (!what) return json(res, 200, { toast: 'Already handled' })
+      return json(res, 200, { pending: hold(ownerId, what, reqId, () => act(ownerId, reqId, option)) })
     }
     if (url.pathname === '/api/late' && req.method === 'POST') {
       const b = await readBody(req)
-      return json(res, 200, { toast: await late(ownerId, Math.min(60, Math.max(1, Number(b.minutes) || 10))) })
+      const minutes = Math.min(60, Math.max(1, Number(b.minutes) || 10))
+      const next = booked(ownerId).filter(a => a.start > Date.now() - 15 * MIN).sort((a, b) => a.start - b.start)[0]
+      if (!next) return json(res, 200, { toast: "No upcoming appointment" })
+      return json(res, 200, { pending: hold(ownerId, `Telling ${cardName(next.name)} ${minutes} min late`, undefined, () => late(ownerId, minutes)) })
+    }
+    if (url.pathname === '/api/undo' && req.method === 'POST') {
+      const b = await readBody(req)
+      return json(res, 200, { toast: undo(ownerId, String(b.id)) })
     }
     json(res, 404, { error: 'Not found' })
   } catch (e) {
