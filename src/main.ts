@@ -25,7 +25,10 @@ type State = {
 
 const bridge = await waitForEvenAppBridge()
 // ?token= lets the simulator use an already-linked device without pairing again.
-let token = new URLSearchParams(location.search).get('token') || (await bridge.getLocalStorage('booked_token')) || ''
+// The token is kept in both the Even app's storage and the WebView's, since a
+// sideloaded dev build may not keep the former between launches.
+const stored = () => { try { return localStorage.getItem('booked_token') } catch { return null } }
+let token = new URLSearchParams(location.search).get('token') || (await bridge.getLocalStorage('booked_token')) || stored() || ''
 
 async function api<T>(path: string, body?: object): Promise<T> {
   const r = await fetch(API + path, {
@@ -89,14 +92,14 @@ async function renderHome() {
   homeText = content
 }
 
-// Times (or a cancel) fit in three rows, so the list never scrolls; scrolling the
-// list is slow on the glasses. "Busy" is a long press and double-tap goes back.
-// Messages with nothing to book still get Busy / Skip as rows.
+// The list is sized to fit every row, so it never scrolls (scrolling is slow on
+// the glasses): up to three times (or a cancel), then "Busy". Double-tap goes back;
+// messages with nothing to book also get "Skip".
 let rows: Option[] = []
 async function openRequest(r: Request) {
   open = r
   const actions = r.options.filter(o => o.id !== 'busy' && o.id !== 'skip')
-  rows = actions.length ? actions : r.options
+  rows = actions.length ? [...actions, ...r.options.filter(o => o.id === 'busy')] : r.options
   const msg = `${r.name}: "${r.text}"`
   await show('request', {
     textObject: [text(1, 'msg', 0, 40, msg.length > 58 ? msg.slice(0, 55) + '..."' : msg)],
@@ -134,6 +137,7 @@ async function pair() {
     if (p.token) {
       token = p.token
       await bridge.setLocalStorage('booked_token', token)
+      try { localStorage.setItem('booked_token', token) } catch { /* storage blocked: pair again next launch */ }
       return
     }
   }
@@ -163,14 +167,13 @@ async function onEvent(e: EvenHubEvent) {
     return
   }
 
-  const longPress = screen === 'request' && is(OsEventTypeList.LONG_PRESS_EVENT)
-  if (lst !== OsEventTypeList.CLICK_EVENT && !longPress) return
+  if (lst !== OsEventTypeList.CLICK_EVENT) return
   // The host sends only the row index (no name), and drops it when it is 0.
   const picked = e.listEvent?.currentSelectItemIndex ?? 0
   busy = true
   try {
     if (screen === 'request' && open) {
-      const opt = longPress ? open.options.find(o => o.id === 'busy') : rows[picked]
+      const opt = rows[picked]
       if (!opt) return
       await choose(opt)
     } else if (screen === 'late') {
@@ -196,6 +199,12 @@ for (;;) {
     if (!token) await pair()
     state = await api<State>('/api/state')
     if (screen === 'home' || screen === 'pair' || screen === null) await renderHome()
+    else if (screen === 'request' && !busy) {
+      // A follow-up message changed the open request: redraw it with the new times.
+      const shown = open as Request | null // set by event handlers; TS can't see that here
+      const now = shown && state.requests.find(r => r.id === shown.id)
+      if (shown && now && (now.text !== shown.text || now.options.length !== shown.options.length)) await openRequest(now)
+    }
   } catch (err) {
     if ((err as Error).message === 'unlinked') token = ''
     else if (screen === null) await show('home', { textObject: [text(1, 'home', 0, 96, 'Booked: server unreachable, retrying…', 1)] })

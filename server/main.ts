@@ -81,14 +81,15 @@ const upcoming = (ownerId: number, chatId: number) =>
 // ---------- Incoming customer messages ----------
 
 async function onCustomer(biz: Biz, chatId: number, via: Req['via'], name: string, text: string) {
-  // Merge quick follow-ups ("Thursday?" then "after 5") into one request.
-  const prev = db.reqs.find(r => r.ownerId === biz.ownerId && r.chatId === chatId && r.status === 'new' && Date.now() - r.at < 10 * MIN)
-  if (prev) prev.status = 'done'
-  const full = prev ? `${prev.text} / ${text}` : text
+  // Follow-ups ("yo" then "can I get in at 2:30 wed") join the customer's unanswered
+  // request, which keeps its id so a card already open on the glasses stays valid.
+  const prev = db.reqs.find(r => r.ownerId === biz.ownerId && r.chatId === chatId && r.status === 'new')
+  const full = prev ? [...prev.text.split(' / '), text].slice(-4).join(' / ') : text
   const { intent, when } = await readMessage(full, Date.now())
   const appt = upcoming(biz.ownerId, chatId)
   const slots = intent === 'book' || intent === 'move' ? await slotsFor(biz, when, intent === 'move' ? appt : undefined, full) : []
-  db.reqs.push({ id: id(), ownerId: biz.ownerId, chatId, via, name, text: full, at: Date.now(), intent, slots, status: 'new' })
+  if (prev) Object.assign(prev, { text: full, at: Date.now(), intent, slots })
+  else db.reqs.push({ id: id(), ownerId: biz.ownerId, chatId, via, name, text: full, at: Date.now(), intent, slots, status: 'new' })
   save()
   console.log(`[${biz.name}] ${name}: "${full}" -> ${intent}, ${slots.length} slots`)
 }

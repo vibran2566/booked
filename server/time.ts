@@ -3,8 +3,9 @@
 
 export type Interval = { start: number; end: number }
 export type Hours = { open: number; close: number; days: number[] } // minutes from midnight; days 0=Sun..6=Sat
-// Which days the customer means, and an optional daily window in minutes from midnight.
-export type When = { days: number[]; fromMin?: number; toMin?: number }
+// Which days the customer means, an optional daily window and an optional exact
+// time ("at 2:30"), all in minutes from midnight.
+export type When = { days: number[]; fromMin?: number; toMin?: number; atMin?: number }
 
 const DAY = 24 * 60 * 60 * 1000
 const MIN = 60 * 1000
@@ -26,9 +27,7 @@ export function nextDays(now: number, count: number): number[] {
   return Array.from({ length: count }, (_, i) => addDays(today, i))
 }
 
-// First `limit` free starts of `slotMin` minutes inside opening hours and the
-// customer's window, on a 15-minute grid, at least `leadMin` from now.
-export function freeSlots(o: {
+type SlotQuery = {
   when: When
   busy: Interval[]
   hours: Hours
@@ -37,33 +36,49 @@ export function freeSlots(o: {
   limit: number
   leadMin?: number
   after?: number // no slot may start before this (e.g. "later" when moving)
-}): number[] {
+}
+
+// Every free start of `slotMin` minutes on a 15-minute grid, inside opening hours
+// and the customer's window, at least `leadMin` from now.
+function candidates(o: SlotQuery): number[] {
   const out: number[] = []
-  const lead = (o.leadMin ?? 15) * MIN
+  const earliest = Math.max(o.now + (o.leadMin ?? 15) * MIN, o.after ?? 0)
   for (const day of [...o.when.days].sort((a, b) => a - b)) {
     if (!o.hours.days.includes(new Date(day).getDay())) continue
-    const fromMin = Math.max(o.hours.open, o.when.fromMin ?? 0)
-    const toMin = Math.min(o.hours.close, o.when.toMin ?? 24 * 60)
-    const at = (m: number) => {
+    const toMin = Math.min(o.hours.close, o.when.toMin ?? 24 * 60) - o.slotMin
+    for (let m = Math.max(o.hours.open, o.when.fromMin ?? 0); m <= toMin; m += 15) {
       const d = new Date(day)
       d.setHours(0, m, 0, 0)
-      return d.getTime()
-    }
-    let start = at(fromMin)
-    const earliest = Math.max(o.now + lead, o.after ?? 0)
-    if (start < earliest) start = at(Math.ceil((earliest - day) / (15 * MIN)) * 15)
-    const last = at(toMin)
-    while (start + o.slotMin * MIN <= last) {
+      const start = d.getTime()
       const end = start + o.slotMin * MIN
-      const clash = o.busy.find(b => b.start < end && b.end > start)
-      if (!clash) {
-        out.push(start)
-        if (out.length >= o.limit) return out
-        start = end
-      } else {
-        start = Math.ceil(clash.end / (15 * MIN)) * 15 * MIN
-      }
+      if (start >= earliest && !o.busy.some(b => b.start < end && b.end > start)) out.push(start)
     }
+  }
+  return out
+}
+
+const minuteOfDay = (t: number) => (t - midnight(t)) / MIN
+
+// Up to `limit` slots to offer. With an exact time asked for, the closest free
+// times come first; otherwise the earliest, spread at least one slot apart. If
+// nothing fits the customer's window, the nearest free times on those days.
+export function freeSlots(o: SlotQuery): number[] {
+  const all = candidates(o)
+  if (!all.length && (o.when.fromMin !== undefined || o.when.toMin !== undefined)) {
+    const target = o.when.atMin ?? o.when.fromMin ?? o.when.toMin
+    return freeSlots({ ...o, when: { days: o.when.days, atMin: target } })
+  }
+  if (o.when.atMin !== undefined) {
+    const target = o.when.atMin
+    return all
+      .sort((a, b) => midnight(a) - midnight(b) || Math.abs(minuteOfDay(a) - target) - Math.abs(minuteOfDay(b) - target))
+      .slice(0, o.limit)
+  }
+  const out: number[] = []
+  for (const t of all) {
+    if (out.length && t < out[out.length - 1] + o.slotMin * MIN) continue
+    out.push(t)
+    if (out.length >= o.limit) break
   }
   return out
 }
@@ -83,7 +98,7 @@ export function parseWhen(text: string, now: number): When {
   const today = midnight(now)
   let days: number[] | undefined
 
-  if (/\btomorrow\b|\btmrw?\b/.test(t)) days = [addDays(today, 1)]
+  if (/\btomorrow\b|\btmrw?\b|\btmo\b|\b2morrow\b/.test(t)) days = [addDays(today, 1)]
   else if (/\btoday\b|\btonight\b|\bthis (afternoon|evening|morning)\b/.test(t)) days = [today]
   else if (/\bweekend\b/.test(t)) days = nextDays(now, 8).filter(d => [0, 6].includes(new Date(d).getDay())).slice(0, 2)
   else if (/\bnext week\b/.test(t)) {
@@ -99,17 +114,20 @@ export function parseWhen(text: string, now: number): When {
 
   let fromMin: number | undefined
   let toMin: number | undefined
-  const time = (pre: string) => t.match(new RegExp(`\\b${pre}\\s*(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm|a\\.m\\.|p\\.m\\.)?`))
+  let atMin: number | undefined
+  // "2:30", "2;30" and "2.30" are all half past two.
+  const time = (pre: string) => t.match(new RegExp(`\\b${pre}\\s*(\\d{1,2})(?:[:;.](\\d{2}))?\\s*(am|pm|a\\.m\\.|p\\.m\\.)?`))
   const mins = (m: RegExpMatchArray) => hourOf(Number(m[1]), m[3]) * 60 + Number(m[2] ?? 0)
 
   const after = time('after')
   const before = time('before')
-  const at = time('(?:at|around|about|@)') ?? t.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/)
+  const at = time('(?:at|around|about|@|for)') ?? t.match(/\b(\d{1,2})(?:[:;.](\d{2}))?\s*(am|pm)\b/) ?? t.match(/\b(\d{1,2})[:;.](\d{2})\b/)
   if (after) fromMin = mins(after)
   if (before) toMin = mins(before)
   if (!after && !before && at) {
-    fromMin = mins(at) - 30
-    toMin = mins(at) + 90
+    atMin = mins(at)
+    fromMin = atMin - 60
+    toMin = atMin + 120
   }
   if (fromMin === undefined && toMin === undefined) {
     if (/\bmorning\b/.test(t)) [fromMin, toMin] = [0, 12 * 60]
@@ -117,16 +135,23 @@ export function parseWhen(text: string, now: number): When {
     else if (/\bevening\b|\btonight\b|\bafter work\b/.test(t)) fromMin = 17 * 60
   }
 
-  return { days: days ?? nextDays(now, 7), fromMin, toMin }
+  return { days: days ?? nextDays(now, 7), fromMin, toMin, atMin }
 }
 
 export type Intent = 'book' | 'move' | 'cancel' | 'other'
 
+// Several quick messages arrive joined by " / ". The latest one with a clear
+// intent word wins ("move my appt" then "3 is good" is still a move); a bare
+// day or time counts as booking only when no message says what they want.
 export function guessIntent(text: string): Intent {
   const t = text.toLowerCase()
-  if (/\bcancel|can'?t make it|cannot make it|won'?t make it\b/.test(t)) return 'cancel'
-  if (/\b(move|reschedule|push|change)\b.*\b(appointment|booking|time|slot|it)\b|\binstead\b/.test(t)) return 'move'
-  if (/\b(book|appointment|slot|available|availability|free|come in|come by|can i come|any time|haircut|cut|session|opening)\b/.test(t) || /\b(today|tomorrow|mon|tue|wed|thu|fri|sat|sun)/.test(t)) return 'book'
+  for (const part of t.split(' / ').reverse()) {
+    if (/\b(nvm|never ?mind|forget it)\b/.test(part)) return 'other'
+    if (/\bcancel|can'?t make it|cannot make it|won'?t make it\b/.test(part)) return 'cancel'
+    if (/\b(move|reschedule|push|change)\b.*\b(appointment|appt|booking|time|slot|it|stuff)\b|\binstead\b/.test(part)) return 'move'
+    if (/\b(book|appt|appointment|slot|spot|available|availability|free|come in|come by|can i come|get (me )?in|fit (me )?in|squeeze|any time|session|opening)\b/.test(part)) return 'book'
+  }
+  if (/\b(today|tonight|tomorrow|tmrw?|mon|tue|wed|thu|fri|sat|sun)/.test(t) || /\b\d{1,2}([:;.]\d{2})?\s*(am|pm)\b|\b\d{1,2}[:;.]\d{2}\b/.test(t)) return 'book'
   return 'other'
 }
 
