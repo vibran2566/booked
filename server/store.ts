@@ -30,6 +30,7 @@ export type Appt = {
   start: number
   end: number
   gid?: string // Google Calendar event id
+  made?: number // when it was booked or last moved
   status: 'booked' | 'cancelled'
 }
 

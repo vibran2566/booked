@@ -138,7 +138,8 @@ export function parseWhen(text: string, now: number): When {
   return { days: days ?? nextDays(now, 7), fromMin, toMin, atMin }
 }
 
-export type Intent = 'book' | 'move' | 'cancel' | 'other'
+// ack: a thank-you or okay that needs no answer, so it never reaches the glasses.
+export type Intent = 'book' | 'move' | 'cancel' | 'other' | 'ack'
 
 // Several quick messages arrive joined by " / ". The latest one with a clear
 // intent word wins ("move my appt" then "3 is good" is still a move); a bare

@@ -85,8 +85,15 @@ async function onCustomer(biz: Biz, chatId: number, via: Req['via'], name: strin
   // request, which keeps its id so a card already open on the glasses stays valid.
   const prev = db.reqs.find(r => r.ownerId === biz.ownerId && r.chatId === chatId && r.status === 'new')
   const full = prev ? [...prev.text.split(' / '), text].slice(-4).join(' / ') : text
-  const { intent, when } = await readMessage(full, Date.now())
   const appt = upcoming(biz.ownerId, chatId)
+  const minsAgo = appt?.made ? Math.round((Date.now() - appt.made) / MIN) : undefined
+  const context = appt
+    ? `The customer has a booking ${spoken(appt.start)}${minsAgo !== undefined ? `, confirmed ${minsAgo} min ago` : ''}.`
+    : 'The customer has no booking.'
+  let { intent, when } = await readMessage(full, Date.now(), context)
+  // "nvm" right after we confirmed a booking takes that booking back.
+  if (intent === 'other' && minsAgo !== undefined && minsAgo < 30 && /\b(nvm|never ?mind|forget it|changed my mind)\b/i.test(text)) intent = 'cancel'
+  if (intent === 'ack' && !prev) return console.log(`[${biz.name}] ${name}: "${text}" -> ack, not shown`)
   const slots = intent === 'book' || intent === 'move' ? await slotsFor(biz, when, intent === 'move' ? appt : undefined, full) : []
   if (prev) Object.assign(prev, { text: full, at: Date.now(), intent, slots })
   else db.reqs.push({ id: id(), ownerId: biz.ownerId, chatId, via, name, text: full, at: Date.now(), intent, slots, status: 'new' })
@@ -268,11 +275,12 @@ async function act(ownerId: number, reqId: string, option: string): Promise<stri
     await send(biz, req.chatId, req.via, `Moved you to ${spoken(start)} ✓`)
     moving.start = start
     moving.end = end
+    moving.made = Date.now()
     if (moving.gid && biz.google) await googleMove(biz, moving.gid, summary, start, end).catch(e => console.warn('Google move failed:', e.message))
     return finish(`Moved ${req.name} to ${label(start, Date.now())}`)
   }
   await send(biz, req.chatId, req.via, `Booked you ${spoken(start)} ✓ See you then!`)
-  const a: Appt = { id: id(), ownerId, chatId: req.chatId, via: req.via, name: req.name, start, end, status: 'booked' }
+  const a: Appt = { id: id(), ownerId, chatId: req.chatId, via: req.via, name: req.name, start, end, made: Date.now(), status: 'booked' }
   db.appts.push(a)
   save()
   if (biz.google) a.gid = await googleInsert(biz, summary, start, end).catch(e => (console.warn('Google insert failed:', e.message), undefined))
