@@ -40,6 +40,14 @@ test('freeSlots rolls to next open day and skips Sunday', () => {
   assert.deepEqual(slots, [at(28, 18), at(30, 18)]) // Sat, (Sun closed), Mon
 })
 
+test('freeSlots uses per-day hours when set', () => {
+  const short: Hours = { ...hours, byDay: { 6: { open: 10 * 60, close: 14 * 60 } } } // Saturday 10-2
+  const slots = freeSlots({ when: { days: [at(27, 0), at(28, 0)], fromMin: 13 * 60 }, busy: [], hours: short, slotMin: 45, now, limit: 4 })
+  assert.deepEqual(slots, [at(27, 13), at(27, 13, 45), at(27, 14, 30), at(27, 15, 15)]) // Friday keeps 9-7
+  const sat = freeSlots({ when: { days: [at(28, 0)], fromMin: 13 * 60 }, busy: [], hours: short, slotMin: 45, now, limit: 4 })
+  assert.deepEqual(sat, [at(28, 13)]) // closes at 2, so one 45-min slot after 1
+})
+
 test('freeSlots never offers past times today', () => {
   const slots = freeSlots({ when: { days: [at(25, 0)] }, busy: [], hours, slotMin: 60, now, limit: 1 })
   assert.deepEqual(slots, [at(25, 10, 15)])

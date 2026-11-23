@@ -2,7 +2,9 @@
 // server's local zone (set TZ in .env to the business's zone).
 
 export type Interval = { start: number; end: number }
-export type Hours = { open: number; close: number; days: number[] } // minutes from midnight; days 0=Sun..6=Sat
+// Minutes from midnight; days 0=Sun..6=Sat are the open days. byDay overrides
+// open/close for a weekday, so each day can keep its own hours.
+export type Hours = { open: number; close: number; days: number[]; byDay?: { [day: number]: { open: number; close: number } } }
 // Which days the customer means, an optional daily window and an optional exact
 // time ("at 2:30"), all in minutes from midnight.
 export type When = { days: number[]; fromMin?: number; toMin?: number; atMin?: number }
@@ -40,13 +42,15 @@ type SlotQuery = {
 
 // Every free start of `slotMin` minutes on a 15-minute grid, inside opening hours
 // and the customer's window, at least `leadMin` from now.
-function candidates(o: SlotQuery): number[] {
+export function candidates(o: SlotQuery): number[] {
   const out: number[] = []
   const earliest = Math.max(o.now + (o.leadMin ?? 15) * MIN, o.after ?? 0)
   for (const day of [...o.when.days].sort((a, b) => a - b)) {
-    if (!o.hours.days.includes(new Date(day).getDay())) continue
-    const toMin = Math.min(o.hours.close, o.when.toMin ?? 24 * 60) - o.slotMin
-    for (let m = Math.max(o.hours.open, o.when.fromMin ?? 0); m <= toMin; m += 15) {
+    const weekday = new Date(day).getDay()
+    if (!o.hours.days.includes(weekday)) continue
+    const h = o.hours.byDay?.[weekday] ?? o.hours
+    const toMin = Math.min(h.close, o.when.toMin ?? 24 * 60) - o.slotMin
+    for (let m = Math.max(h.open, o.when.fromMin ?? 0); m <= toMin; m += 15) {
       const d = new Date(day)
       d.setHours(0, m, 0, 0)
       const start = d.getTime()
