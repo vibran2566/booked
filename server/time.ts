@@ -74,9 +74,15 @@ export function freeSlots(o: SlotQuery, fellBack = false): number[] {
     return freeSlots({ ...o, when: { days: Array.from({ length: 7 }, (_, i) => addDays(next, i)), atMin: o.when.atMin } }, true)
   }
   if (o.when.atMin !== undefined) {
+    // The first day with a free time within an hour of the one asked for: "at 4"
+    // after 4 PM today means tomorrow at 4, not tonight at 6:15. No such day: the
+    // closest times on the first day that has any.
     const target = o.when.atMin
+    const gap = (t: number) => Math.abs(minuteOfDay(t) - target)
+    const day = midnight(all.find(t => gap(t) <= 60) ?? all[0])
     return all
-      .sort((a, b) => midnight(a) - midnight(b) || Math.abs(minuteOfDay(a) - target) - Math.abs(minuteOfDay(b) - target))
+      .filter(t => midnight(t) === day)
+      .sort((a, b) => gap(a) - gap(b))
       .slice(0, o.limit)
   }
   const out: number[] = []

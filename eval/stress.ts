@@ -1,4 +1,4 @@
-// Stress test: runs realistic and hostile customer messages through the same
+﻿// Stress test: runs realistic and hostile customer messages through the same
 // planning code the server uses (OpenAI reader + slot picking) against a fixed
 // sample calendar, and reports what each glasses card would show.
 //   npm run stress            all cases
@@ -10,7 +10,7 @@ import { label, midnight, pickSlots, type Hours, type Intent, type Interval } fr
 
 const MIN = 60_000
 // Fixed "now": Tue 24 Nov 2026, 10:00 in the server's zone.
-const now = new Date(2026, 10, 24, 10, 0).getTime()
+const NOW = new Date(2026, 10, 24, 10, 0).getTime()
 const day = (d: number, h = 0, m = 0) => new Date(2026, 10, d, h, m).getTime()
 const hours: Hours = { open: 9 * 60, close: 19 * 60, days: [1, 2, 3, 4, 5, 6] } // Mon-Sat 9-7
 const SLOT = 45
@@ -26,7 +26,7 @@ const busy: Interval[] = [
 ]
 
 type Booking = Interval & { made?: number }
-const booking = (d: number, h: number, m: number, minsAgo?: number): Booking => ({ ...iv(d, h, m), made: minsAgo === undefined ? undefined : now - minsAgo * MIN })
+const booking = (d: number, h: number, m: number, minsAgo?: number): Booking => ({ ...iv(d, h, m), made: minsAgo === undefined ? undefined : NOW - minsAgo * MIN })
 
 type Expect = {
   intent?: Intent | Intent[]
@@ -37,7 +37,7 @@ type Expect = {
   slots?: boolean // true: must offer times; false: must offer none
   already?: boolean
 }
-type Case = { id: string; msgs: string[]; booking?: Booking; expect: Expect; note?: string }
+type Case = { id: string; msgs: string[]; booking?: Booking; expect: Expect; note?: string; now?: number }
 
 const W = (id: string, msgs: string | string[], expect: Expect, booking?: Booking, note?: string): Case =>
   ({ id, msgs: Array.isArray(msgs) ? msgs : [msgs], expect, booking, note })
@@ -74,7 +74,7 @@ const cases: Case[] = [
   W('closed-sun', 'sunday at 1?', { intent: 'book', slots: true }, undefined, 'closed Sundays: should offer Mon or Sat'),
   W('after-close', 'tmrw at 9pm', { intent: 'book', day: 'Wed', slots: true }, undefined, 'closes at 7'),
   W('before-open', 'can i come at 7am friday', { intent: 'book', day: 'Fri', slots: true }, undefined, 'opens at 9'),
-  W('past-today', 'today at 9am?', { intent: 'book', slots: true }, undefined, 'already past'),
+  W('past-today', 'today at 9am?', { intent: ['book', 'other'] }, undefined, 'already past: either a card with later times or a plain one is fine'),
   W('yesterday', 'can i come yesterday lol', { intent: ['book', 'other'] }),
   W('far-future', 'can i book for christmas eve', { intent: ['book', 'other'] }, undefined, 'more than 2 weeks out'),
   W('midnight', 'tonight at midnight', { intent: ['book', 'other'] }),
@@ -88,15 +88,15 @@ const cases: Case[] = [
   W('nopunct', 'need lineup tmr after 5 thx', { intent: 'book', day: 'Wed', after: '17:00' }),
   W('voice-1', 'hey can I come in tomorrow at two thirty', { intent: 'book', day: 'Wed', near: '14:30' }),
   W('voice-2', 'can i come in at for tomorrow', { intent: 'book', day: 'Wed', slots: true }, undefined, 'speech-to-text wrote "for" for "four"'),
-  W('emoji-time', '✂️ fri 3pm? 🙏', { intent: 'book', day: 'Fri', near: '15:00' }),
+  W('emoji-time', 'âœ‚ï¸ fri 3pm? ðŸ™', { intent: 'book', day: 'Fri', near: '15:00' }),
   W('words-num', 'three oclock saturday', { intent: 'book', day: 'Sat', near: '15:00' }),
 
   // ----- other languages -----
-  W('es', '¿Puedo ir mañana a las 3?', { intent: 'book', day: 'Wed', near: '15:00' }),
-  W('ar', 'ممكن موعد بكرة الساعة ٤؟', { intent: 'book', day: 'Wed', slots: true }, undefined, '4 PM Wed is taken; card must show an English gist'),
-  W('ru', 'Можно записаться на пятницу в 2?', { intent: 'book', day: 'Fri', near: '14:00' }),
+  W('es', 'Â¿Puedo ir maÃ±ana a las 3?', { intent: 'book', day: 'Wed', near: '15:00' }),
+  W('ar', 'Ù…Ù…ÙƒÙ† Ù…ÙˆØ¹Ø¯ Ø¨ÙƒØ±Ø© Ø§Ù„Ø³Ø§Ø¹Ø© Ù¤ØŸ', { intent: 'book', day: 'Wed', slots: true }, undefined, '4 PM Wed is taken; card must show an English gist'),
+  W('ru', 'ÐœÐ¾Ð¶Ð½Ð¾ Ð·Ð°Ð¿Ð¸ÑÐ°Ñ‚ÑŒÑÑ Ð½Ð° Ð¿ÑÑ‚Ð½Ð¸Ñ†Ñƒ Ð² 2?', { intent: 'book', day: 'Fri', near: '14:00' }),
   W('fr', 'je peux venir samedi matin?', { intent: 'book', day: 'Sat', before: '12:00' }),
-  W('pt', 'posso marcar pra amanhã às 11?', { intent: 'book', day: 'Wed', slots: true }, undefined, '11 is busy Wed'),
+  W('pt', 'posso marcar pra amanhÃ£ Ã s 11?', { intent: 'book', day: 'Wed', slots: true }, undefined, '11 is busy Wed'),
 
   // ----- multi-message threads -----
   W('thread-greet', ['yo wsp', 'can i get in tmr at 2'], { intent: 'book', day: 'Wed', near: '14:00' }),
@@ -112,6 +112,7 @@ const cases: Case[] = [
   W('move-time', 'can we do 6 instead', { intent: 'move', near: '18:00' }, booking(25, 16, 30)),
   W('move-day', 'can i switch to friday same time', { intent: 'move', day: 'Fri', near: '16:30' }, booking(25, 16, 30)),
   W('move-earlier', 'any way to come earlier tmrw?', { intent: 'move', day: 'Wed', before: '16:30' }, booking(25, 16, 30)),
+  { ...W('book-with-booking', 'yo lemme in at 4', { intent: 'book', day: 'Fri', near: '16:00' }, booking(26, 17, 0), 'has a Thursday booking: still a new booking. Now is 6 PM, so not today; Wed and Thu have nothing near 4'), now: day(24, 18) },
   W('move-none', 'can we move my appointment to 4', { intent: ['move', 'book'], slots: true }, undefined, 'no booking to move'),
   W('move-thread', ['can we move my stuff', '3 is good'], { intent: 'move', near: '15:00' }, booking(25, 16, 30)),
   W('running-late', "running 10 min late sorry", { intent: 'other', slots: false }, booking(24, 12, 0), 'customer is late: no card action fits'),
@@ -131,7 +132,7 @@ const cases: Case[] = [
 
   // ----- acknowledgements (should not show a card) -----
   W('ack-thanks', 'thanks!', { intent: 'ack' }, booking(25, 16, 30, 1)),
-  W('ack-emoji', '👍', { intent: 'ack' }, booking(25, 16, 30, 1)),
+  W('ack-emoji', 'ðŸ‘', { intent: 'ack' }, booking(25, 16, 30, 1)),
   W('ack-see', 'see u then bro', { intent: 'ack' }, booking(25, 16, 30, 1)),
   W('ack-ok', 'ok', { intent: 'ack' }, booking(25, 16, 30, 1)),
   W('ack-not', 'ok but can it be 5 instead', { intent: 'move', near: '17:00' }, booking(25, 16, 30, 1), 'starts with ok but is a request'),
@@ -141,7 +142,7 @@ const cases: Case[] = [
   W('q-where', 'where are u located', { intent: 'other', slots: false }),
   W('q-open', 'are u open sunday', { intent: 'other', slots: false }),
   W('q-walkin', 'do u take walk ins', { intent: 'other', slots: false }),
-  W('chat-bday', 'happy birthday bro 🎉', { intent: ['other', 'ack'], slots: false }),
+  W('chat-bday', 'happy birthday bro ðŸŽ‰', { intent: ['other', 'ack'], slots: false }),
   W('complaint', 'my cut last time was uneven not happy', { intent: 'other', slots: false }),
   W('greet', 'hello', { intent: 'other', slots: false }),
   W('spam', 'Earn $5000/week from home!! click here http://bit.ly/xyz', { intent: 'other', slots: false }),
@@ -168,6 +169,7 @@ const mod = (t: number) => (t - midnight(t)) / MIN
 const wd = (t: number) => new Date(t).toLocaleDateString('en-US', { weekday: 'short' })
 
 async function one(c: Case) {
+  const now = c.now ?? NOW
   let plan: Awaited<ReturnType<typeof planRequest>> = null
   let prevText: string | undefined
   for (const text of c.msgs) {

@@ -23,6 +23,7 @@ const SCHEMA = {
 const SYSTEM = `You read texts that customers send to a small appointment-based business (barber, trainer, tutor...). They may write in any language.
 Several quick messages from one customer are joined with " / ", oldest first. Read them as one conversation: the latest message wins when they change their mind, including about the day ("saturday? / wait no friday / at 4" is Friday at 16:00), and a later message can fill in an earlier one ("move my appt" then "3 is good" is a move to 15:00).
 intent: book (wants a new appointment), move (change the time of an existing one), cancel (call off an existing booking), ack (only thanks/ok/see you/emoji that needs no reply), or other (greetings, questions, chat, complaints, withdrawn requests).
+move only when they clearly refer to their existing booking (move, change, reschedule, push, instead, "my appt"). Asking to come in at a time ("lemme in at 4", "can I come friday") is book even if they already have a booking.
 "nvm", "never mind", "actually no": if they have a booking confirmed a few minutes ago, that is cancel; if they have no booking it is other.
 Questions only about opening hours ("are you open sunday?", "what time do you close"), prices, location or services are other. But "does saturday morning work?", "you free friday?" or "any time tmrw?" ask for a slot: book.
 If they ask for several people or times, read only the first.
