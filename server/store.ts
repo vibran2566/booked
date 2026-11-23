@@ -20,6 +20,7 @@ export type Req = {
   intent: Intent
   slots: number[]
   already?: boolean // they asked for the exact time they're already booked at
+  gist?: string // short English summary, shown when the glasses can't draw the text
   status: 'new' | 'done'
 }
 export type Appt = {

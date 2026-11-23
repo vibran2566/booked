@@ -26,6 +26,7 @@
   },
   "include": [
     "src",
-    "server"
+    "server",
+    "eval"
   ]
 }

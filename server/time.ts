@@ -61,12 +61,17 @@ const minuteOfDay = (t: number) => (t - midnight(t)) / MIN
 
 // Up to `limit` slots to offer. With an exact time asked for, the closest free
 // times come first; otherwise the earliest, spread at least one slot apart. If
-// nothing fits the customer's window, the nearest free times on those days.
-export function freeSlots(o: SlotQuery): number[] {
+// nothing fits the customer's window, the nearest free times on those days; if
+// those days are full or closed, the next open days after them.
+export function freeSlots(o: SlotQuery, fellBack = false): number[] {
   const all = candidates(o)
   if (!all.length && (o.when.fromMin !== undefined || o.when.toMin !== undefined)) {
     const target = o.when.atMin ?? o.when.fromMin ?? o.when.toMin
-    return freeSlots({ ...o, when: { days: o.when.days, atMin: target } })
+    return freeSlots({ ...o, when: { days: o.when.days, atMin: target } }, fellBack)
+  }
+  if (!all.length && !fellBack && o.when.days.length) {
+    const next = addDays(Math.max(...o.when.days), 1)
+    return freeSlots({ ...o, when: { days: Array.from({ length: 7 }, (_, i) => addDays(next, i)), atMin: o.when.atMin } }, true)
   }
   if (o.when.atMin !== undefined) {
     const target = o.when.atMin
@@ -162,4 +167,20 @@ export function label(t: number, now: number): string {
   const days = Math.round((midnight(t) - midnight(now)) / DAY)
   const day = days === 0 ? 'Today' : days === 1 ? 'Tmrw' : d.toLocaleDateString('en-US', { weekday: 'short' })
   return `${day} ${time}`
+}
+
+// The slots to offer for a request. When moving, the booking's own time counts as
+// free but is never offered back, and "later" only offers times after it.
+export function pickSlots(o: Omit<SlotQuery, 'limit' | 'after'> & { moving?: Interval; text: string }): number[] {
+  const after = o.moving && /\blater\b/i.test(o.text) ? o.moving.start + 15 * MIN : undefined
+  return freeSlots({ ...o, limit: 4, after })
+    .filter(t => t !== o.moving?.start)
+    .slice(0, 3)
+}
+
+// "tomorrow at 5:45 PM" / "Thursday at 5:45 PM", for messages to customers.
+export function spoken(t: number, now: number): string {
+  const days = Math.round((midnight(t) - midnight(now)) / DAY)
+  const day = days === 0 ? 'today' : days === 1 ? 'tomorrow' : new Date(t).toLocaleDateString('en-US', { weekday: 'long' })
+  return `${day} at ${new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`
 }
