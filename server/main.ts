@@ -402,6 +402,7 @@ async function apptAction(ownerId: number, action: string, b: any) {
     if (await clashes(biz, start, start + biz.slotMin * MIN, a.id)) return { toast: 'Slot just got taken' }
     return {
       pending: hold(ownerId, `Asking ${name} to move to ${label(start, now)}`, undefined, async () => {
+        if (a.status !== 'booked') return 'Already cancelled'
         await send(biz, a.chatId, a.via, moveText(a.name, a.start, start, Date.now()))
         // The booking stays put until they answer; their reply arrives as a normal request.
         a.proposed = { start, at: Date.now() }
