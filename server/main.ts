@@ -1,0 +1,342 @@
+import http from 'node:http'
+import { db, save, bizFor, id, type Biz, type Req, type Appt } from './store.ts'
+import { freeSlots, label, type Interval, type When } from './time.ts'
+import { readMessage } from './ai.ts'
+import { authUrl, finishAuth, googleReady, googleBusy, googleInsert, googleMove, googleDelete } from './google.ts'
+
+const TOKEN = process.env.TELEGRAM_BOT_TOKEN
+if (!TOKEN) throw new Error('Set TELEGRAM_BOT_TOKEN in .env')
+const PORT = Number(process.env.PORT ?? 8787)
+const MIN = 60_000
+const DAY = 24 * 60 * MIN
+
+// ---------- Telegram ----------
+
+async function tg(method: string, params: object = {}): Promise<any> {
+  const r = await fetch(`https://api.telegram.org/bot${TOKEN}/${method}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  })
+  const j = await r.json()
+  if (!j.ok) throw new Error(`Telegram ${method}: ${j.description}`)
+  return j.result
+}
+
+const botName: string = (await tg('getMe')).username
+
+function send(biz: Biz, chatId: number, via: 'business' | 'bot', text: string) {
+  if (via === 'business' && !biz.connId) throw new Error('Telegram Business is not connected')
+  return tg('sendMessage', via === 'business' ? { business_connection_id: biz.connId, chat_id: chatId, text } : { chat_id: chatId, text })
+}
+
+// ---------- Calendar (Booked's own list, plus Google when connected) ----------
+
+const hm = (t: number) => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+
+// "tomorrow at 5:45 PM" / "Thursday at 5:45 PM", for messages to customers.
+function spoken(t: number): string {
+  const l = label(t, Date.now())
+  const day = l.startsWith('Today') ? 'today' : l.startsWith('Tmrw') ? 'tomorrow' : new Date(t).toLocaleDateString('en-US', { weekday: 'long' })
+  return `${day} at ${hm(t)}`
+}
+
+const booked = (ownerId: number) => db.appts.filter(a => a.ownerId === ownerId && a.status === 'booked')
+
+async function busyTimes(biz: Biz, from: number, to: number, skipAppt?: string): Promise<Interval[]> {
+  // skipAppt: the appointment being moved, so its own time counts as free.
+  const skip = db.appts.find(a => a.id === skipAppt)
+  const mine = booked(biz.ownerId).filter(a => a !== skip)
+  let google: Interval[] = []
+  if (biz.google) {
+    try {
+      google = (await googleBusy(biz, from, to)).filter(b => !(skip && b.start === skip.start && b.end === skip.end))
+    } catch (e) {
+      console.warn('Google busy lookup failed, using Booked calendar only:', (e as Error).message)
+    }
+  }
+  return [...mine, ...google]
+}
+
+async function slotsFor(biz: Biz, when: When, skipAppt?: string): Promise<number[]> {
+  const from = Math.min(...when.days)
+  const to = Math.max(...when.days) + DAY
+  const busy = await busyTimes(biz, from, to, skipAppt)
+  return freeSlots({ when, busy, hours: biz.hours, slotMin: biz.slotMin, now: Date.now(), limit: 3 })
+}
+
+const upcoming = (ownerId: number, chatId: number) =>
+  booked(ownerId)
+    .filter(a => a.chatId === chatId && a.end > Date.now())
+    .sort((a, b) => a.start - b.start)[0]
+
+// ---------- Incoming customer messages ----------
+
+async function onCustomer(biz: Biz, chatId: number, via: Req['via'], name: string, text: string) {
+  // Merge quick follow-ups ("Thursday?" then "after 5") into one request.
+  const prev = db.reqs.find(r => r.ownerId === biz.ownerId && r.chatId === chatId && r.status === 'new' && Date.now() - r.at < 10 * MIN)
+  if (prev) prev.status = 'done'
+  const full = prev ? `${prev.text} / ${text}` : text
+  const { intent, when } = await readMessage(full, Date.now())
+  const appt = upcoming(biz.ownerId, chatId)
+  const slots = intent === 'book' || intent === 'move' ? await slotsFor(biz, when, intent === 'move' ? appt?.id : undefined) : []
+  db.reqs.push({ id: id(), ownerId: biz.ownerId, chatId, via, name, text: full, at: Date.now(), intent, slots, status: 'new' })
+  save()
+  console.log(`[${biz.name}] ${name}: "${full}" -> ${intent}, ${slots.length} slots`)
+}
+
+async function bizForConnection(connId: string): Promise<Biz | undefined> {
+  const known = Object.values(db.biz).find(b => b.connId === connId)
+  if (known) return known
+  // Connected before this server first ran: look the owner up once.
+  const c = await tg('getBusinessConnection', { business_connection_id: connId })
+  if (!c.is_enabled) return undefined
+  const biz = bizFor(c.user.id, c.user.first_name)
+  biz.connId = connId
+  save()
+  return biz
+}
+
+function setupText(biz: Biz): string {
+  const days = biz.hours.days.length === 6 && !biz.hours.days.includes(0) ? 'Mon–Sat' : 'open days'
+  const t = (m: number) => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`
+  return [
+    `Booked setup for ${biz.name}`,
+    '',
+    `1. Telegram Business: ${biz.connId ? 'connected ✓' : `Settings → Telegram Business → Chatbots → add @${botName}`}`,
+    `2. Calendar: ${biz.google ? 'Google Calendar connected ✓' : googleReady ? `Booked keeps your calendar. To use Google Calendar instead, open:\n${authUrl(biz.ownerId)}` : 'Booked keeps your calendar.'}`,
+    '3. Glasses: open Booked on your G2 and send me the 4-digit code it shows.',
+    '',
+    `Hours: ${days} ${t(biz.hours.open)}–${t(biz.hours.close)}, ${biz.slotMin}-min appointments.`,
+    `No Telegram Business? Customers can book through: https://t.me/${botName}?start=b${biz.ownerId}`,
+  ].join('\n')
+}
+
+async function onBotMessage(m: any) {
+  const text: string = m.text.trim()
+  const reply = (t: string) => tg('sendMessage', { chat_id: m.chat.id, text: t })
+
+  const link = text.match(/^\/start b(\d+)$/)
+  if (link) {
+    const biz = db.biz[link[1]]
+    if (!biz) return reply('This booking link is no longer active.')
+    db.customers[m.chat.id] = biz.ownerId
+    save()
+    return reply(`Hi! You're booking with ${biz.name}. Tell me when you'd like to come in, e.g. "Thursday after 5".`)
+  }
+
+  if (/^\d{4}$/.test(text)) {
+    const pair = Object.values(db.pairs).find(p => p.code === text && !p.ownerId && p.expires > Date.now())
+    if (!pair) return reply("That code didn't match. Check the code on your glasses and try again.")
+    bizFor(m.from.id, m.from.first_name)
+    pair.ownerId = m.from.id
+    pair.token = crypto.randomUUID()
+    db.devices[pair.token] = m.from.id
+    save()
+    return reply('Glasses linked ✓')
+  }
+
+  const owner = db.customers[m.chat.id]
+  if (owner && db.biz[owner] && !text.startsWith('/')) return onCustomer(db.biz[owner], m.chat.id, 'bot', m.from.first_name, text)
+
+  const biz = bizFor(m.from.id, m.from.first_name)
+  save()
+  return reply(setupText(biz))
+}
+
+async function onUpdate(u: any) {
+  if (u.business_connection) {
+    const c = u.business_connection
+    const biz = bizFor(c.user.id, c.user.first_name)
+    biz.connId = c.is_enabled ? c.id : undefined
+    save()
+    await tg('sendMessage', { chat_id: c.user_chat_id, text: c.is_enabled ? setupText(biz) : 'Booked is disconnected from your Telegram Business account.' })
+    return
+  }
+  const bm = u.business_message
+  if (bm) {
+    const biz = await bizForConnection(bm.business_connection_id)
+    if (!biz) return
+    if (bm.from?.id === biz.ownerId) {
+      // The owner (or Booked as the owner) answered in this chat: nothing left to show on the glasses.
+      for (const r of db.reqs) if (r.ownerId === biz.ownerId && r.chatId === bm.chat.id && r.status === 'new') r.status = 'done'
+      save()
+      return
+    }
+    if (bm.text) await onCustomer(biz, bm.chat.id, 'business', bm.chat.first_name ?? 'Customer', bm.text)
+    return
+  }
+  if (u.message?.text && u.message.chat.type === 'private') await onBotMessage(u.message)
+}
+
+async function poll() {
+  for (;;) {
+    try {
+      const updates = await tg('getUpdates', {
+        offset: db.offset,
+        timeout: 30,
+        allowed_updates: ['message', 'business_connection', 'business_message'],
+      })
+      for (const u of updates) {
+        db.offset = u.update_id + 1
+        save()
+        await onUpdate(u).catch(e => console.error('Update failed:', e.message))
+      }
+    } catch (e) {
+      console.error('Polling error:', (e as Error).message)
+      await new Promise(r => setTimeout(r, 5000))
+    }
+  }
+}
+
+// ---------- Glasses API ----------
+
+function state(ownerId: number) {
+  const biz = db.biz[ownerId]
+  const now = Date.now()
+  const mine = booked(ownerId).sort((a, b) => a.start - b.start)
+  const cur = mine.find(a => a.start <= now && a.end > now)
+  const next = mine.find(a => a.start > now)
+  const requests = db.reqs
+    .filter(r => r.ownerId === ownerId && r.status === 'new')
+    .sort((a, b) => a.at - b.at)
+    .map(r => {
+      const options: { id: string; label: string }[] = r.slots.map(t => ({ id: `slot:${t}`, label: label(t, now) }))
+      const appt = upcoming(ownerId, r.chatId)
+      if (r.intent === 'cancel' && appt) options.push({ id: 'cancel', label: `Cancel ${label(appt.start, now)}` })
+      options.push({ id: 'busy', label: 'Busy, reply later' }, { id: 'skip', label: 'Skip' })
+      return { id: r.id, name: r.name, text: r.text, intent: r.intent, options }
+    })
+  return {
+    name: biz.name,
+    now: cur && { name: cur.name, until: hm(cur.end) },
+    next: next && { name: next.name, at: label(next.start, now) },
+    requests,
+  }
+}
+
+async function act(ownerId: number, reqId: string, option: string): Promise<string> {
+  const req = db.reqs.find(r => r.id === reqId && r.ownerId === ownerId)
+  if (!req || req.status !== 'new') return 'Already handled'
+  const biz = db.biz[ownerId]
+  const appt = upcoming(ownerId, req.chatId)
+  const finish = (toast: string) => {
+    req.status = 'done'
+    save()
+    return toast
+  }
+
+  if (option === 'skip') return finish('Skipped')
+
+  if (option === 'busy') {
+    const cur = booked(ownerId).find(a => a.start <= Date.now() && a.end > Date.now())
+    await send(biz, req.chatId, req.via, cur ? `With a client right now, I'll get back to you by ${hm(cur.end)}.` : "Busy right now, I'll get back to you soon.")
+    return finish('Sent: busy')
+  }
+
+  if (option === 'cancel' && appt) {
+    appt.status = 'cancelled'
+    if (appt.gid && biz.google) await googleDelete(biz, appt.gid).catch(e => console.warn('Google delete failed:', e.message))
+    await send(biz, req.chatId, req.via, `Cancelled your appointment ${spoken(appt.start)}. Message me anytime to rebook.`)
+    return finish(`Cancelled ${req.name}`)
+  }
+
+  const start = Number(option.startsWith('slot:') && option.slice(5))
+  if (!start) return 'Unknown option'
+  const end = start + biz.slotMin * MIN
+  const moving = req.intent === 'move' && appt ? appt : undefined
+  const clash = (await busyTimes(biz, start, end, moving?.id)).some(b => b.start < end && b.end > start)
+  if (clash) {
+    req.slots = await slotsFor(biz, { days: [new Date(start).setHours(0, 0, 0, 0)] }, moving?.id)
+    save()
+    return 'Slot just got taken. Pick another'
+  }
+
+  const summary = `${req.name} (Booked)`
+  if (moving) {
+    moving.start = start
+    moving.end = end
+    if (moving.gid && biz.google) await googleMove(biz, moving.gid, summary, start, end).catch(e => console.warn('Google move failed:', e.message))
+    await send(biz, req.chatId, req.via, `Moved you to ${spoken(start)} ✓`)
+    return finish(`Moved ${req.name} to ${label(start, Date.now())}`)
+  }
+  const a: Appt = { id: id(), ownerId, chatId: req.chatId, via: req.via, name: req.name, start, end, status: 'booked' }
+  if (biz.google) a.gid = await googleInsert(biz, summary, start, end).catch(e => (console.warn('Google insert failed:', e.message), undefined))
+  db.appts.push(a)
+  await send(biz, req.chatId, req.via, `Booked you ${spoken(start)} ✓ See you then!`)
+  return finish(`Booked ${req.name} ${label(start, Date.now())}`)
+}
+
+async function late(ownerId: number, minutes: number): Promise<string> {
+  const biz = db.biz[ownerId]
+  const next = booked(ownerId)
+    .filter(a => a.start > Date.now() - 15 * MIN)
+    .sort((a, b) => a.start - b.start)[0]
+  if (!next) return 'No upcoming appointment'
+  await send(biz, next.chatId, next.via, `Running about ${minutes} min late, sorry! See you around ${hm(next.start + minutes * MIN)}.`)
+  return `Told ${next.name}: ${minutes} min late`
+}
+
+function newPair() {
+  const active = new Set(Object.values(db.pairs).filter(p => p.expires > Date.now()).map(p => p.code))
+  let code: string
+  do code = String(1000 + Math.floor(Math.random() * 9000))
+  while (active.has(code))
+  const pairId = crypto.randomUUID()
+  db.pairs[pairId] = { code, expires: Date.now() + 10 * MIN }
+  save()
+  return { pairId, code, bot: botName }
+}
+
+const json = (res: http.ServerResponse, status: number, body: unknown) => {
+  res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body))
+}
+
+async function readBody(req: http.IncomingMessage): Promise<any> {
+  let s = ''
+  for await (const chunk of req) {
+    s += chunk
+    if (s.length > 10_000) throw new Error('Body too large')
+  }
+  return s ? JSON.parse(s) : {}
+}
+
+const server = http.createServer(async (req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*')
+  res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type')
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+  if (req.method === 'OPTIONS') return res.writeHead(204).end()
+  const url = new URL(req.url ?? '/', 'http://x')
+  try {
+    if (url.pathname === '/oauth/callback') {
+      const ownerId = await finishAuth(url.searchParams.get('code') ?? '', url.searchParams.get('state') ?? '')
+      await tg('sendMessage', { chat_id: ownerId, text: 'Google Calendar connected ✓ New bookings will show up there.' })
+      return res.writeHead(200, { 'Content-Type': 'text/html' }).end('<h2>Google Calendar connected ✓</h2><p>You can close this tab.</p>')
+    }
+    if (url.pathname === '/api/pair' && req.method === 'POST') return json(res, 200, newPair())
+    if (url.pathname === '/api/pair') {
+      const p = db.pairs[url.searchParams.get('id') ?? '']
+      return json(res, p ? 200 : 404, { token: p?.token ?? null })
+    }
+
+    const ownerId = db.devices[(req.headers.authorization ?? '').replace(/^Bearer /, '')]
+    if (!ownerId || !db.biz[ownerId]) return json(res, 401, { error: 'Not linked' })
+
+    if (url.pathname === '/api/state') return json(res, 200, state(ownerId))
+    if (url.pathname === '/api/act' && req.method === 'POST') {
+      const b = await readBody(req)
+      return json(res, 200, { toast: await act(ownerId, String(b.id), String(b.option)) })
+    }
+    if (url.pathname === '/api/late' && req.method === 'POST') {
+      const b = await readBody(req)
+      return json(res, 200, { toast: await late(ownerId, Math.min(60, Math.max(1, Number(b.minutes) || 10))) })
+    }
+    json(res, 404, { error: 'Not found' })
+  } catch (e) {
+    console.error(req.url, e)
+    json(res, 500, { error: (e as Error).message })
+  }
+})
+
+server.listen(PORT, () => console.log(`Booked server on :${PORT} as @${botName} (Claude: ${process.env.ANTHROPIC_API_KEY ? 'on' : 'off, using rules'}, Google: ${googleReady ? 'ready' : 'off'})`))
+poll()

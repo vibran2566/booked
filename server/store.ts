@@ -1,0 +1,72 @@
+import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs'
+import type { Hours, Intent } from './time.ts'
+
+export type Biz = {
+  ownerId: number
+  name: string
+  connId?: string // Telegram Business connection; absent = plain-bot mode only
+  google?: { refresh: string; calendarId: string }
+  hours: Hours
+  slotMin: number
+}
+export type Req = {
+  id: string
+  ownerId: number
+  chatId: number
+  via: 'business' | 'bot'
+  name: string
+  text: string
+  at: number
+  intent: Intent
+  slots: number[]
+  status: 'new' | 'done'
+}
+export type Appt = {
+  id: string
+  ownerId: number
+  chatId: number
+  via: 'business' | 'bot'
+  name: string
+  start: number
+  end: number
+  gid?: string // Google Calendar event id
+  status: 'booked' | 'cancelled'
+}
+
+type Data = {
+  biz: Record<string, Biz>
+  reqs: Req[]
+  appts: Appt[]
+  devices: Record<string, number> // device token -> ownerId
+  pairs: Record<string, { code: string; ownerId?: number; token?: string; expires: number }>
+  customers: Record<string, number> // plain-bot customer chat -> ownerId
+  oauth: Record<string, number> // OAuth state nonce -> ownerId
+  offset: number // Telegram getUpdates offset
+}
+
+const FILE = 'data/store.json'
+
+// shortcut: one JSON file rewritten on every change; move to SQLite if more than a few businesses use it.
+function load(): Data {
+  try {
+    return JSON.parse(readFileSync(FILE, 'utf8'))
+  } catch {
+    return { biz: {}, reqs: [], appts: [], devices: {}, pairs: {}, customers: {}, oauth: {}, offset: 0 }
+  }
+}
+
+export const db = load()
+
+export function save() {
+  mkdirSync('data', { recursive: true })
+  writeFileSync(FILE + '.tmp', JSON.stringify(db, null, 1))
+  renameSync(FILE + '.tmp', FILE) // atomic replace so a crash never leaves half a file
+}
+
+export const DEFAULT_HOURS: Hours = { open: 9 * 60, close: 19 * 60, days: [1, 2, 3, 4, 5, 6] }
+
+export function bizFor(ownerId: number, name: string): Biz {
+  return (db.biz[ownerId] ??= { ownerId, name, hours: DEFAULT_HOURS, slotMin: 45 })
+}
+
+export const id = () => Math.random().toString(36).slice(2, 10)

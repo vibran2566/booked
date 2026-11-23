@@ -3,3 +3,4 @@ dist/
 *.ehpk
 .env
 google-client.json
+data/
