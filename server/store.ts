@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs'
-import type { Hours, Intent } from './time.ts'
+import type { Asked, Hours, Intent } from './time.ts'
 
 export type Biz = {
   ownerId: number
@@ -21,6 +21,8 @@ export type Req = {
   slots: number[]
   already?: boolean // they asked for the exact time they're already booked at
   gist?: string // short English summary, shown when the glasses can't draw the text
+  asked?: Asked // the exact time they asked for, when it isn't a normal free slot
+  proposal?: { start: number; yes: boolean } // their answer to a move the owner proposed
   status: 'new' | 'done'
 }
 export type Appt = {

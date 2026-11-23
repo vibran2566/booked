@@ -220,6 +220,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, url: U
     const a = mine(b.id)
     const cancel = async () => {
       a.status = 'cancelled'
+      a.proposed = undefined // a pending ask-to-move dies with the booking
       save()
       if (a.gid && biz.google) await googleDelete(biz, a.gid).catch(e => console.warn('Google delete failed:', e.message))
       return a.kind ? `Removed ${a.name}` : `Cancelled ${a.name}`
@@ -241,7 +242,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, url: U
     const end = start + (a.end - a.start)
     if (!a.kind && (await clashes(start, end, a.id))) throw fail(409, 'That time overlaps another booking')
     const move = async () => {
-      Object.assign(a, { start, end, made: Date.now() })
+      Object.assign(a, { start, end, made: Date.now(), proposed: undefined }) // the move answers any pending ask-to-move
       save()
       if (a.gid && biz.google) await googleMove(biz, a.gid, summary(a), start, end).catch(e => console.warn('Google move failed:', e.message))
       return `Moved ${a.name} to ${hm(start)}`
