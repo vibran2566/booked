@@ -19,6 +19,7 @@ export type Req = {
   at: number
   intent: Intent
   slots: number[]
+  already?: boolean // they asked for the exact time they're already booked at
   status: 'new' | 'done'
 }
 export type Appt = {

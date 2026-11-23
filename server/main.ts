@@ -2,7 +2,7 @@ import http from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { extname, normalize } from 'node:path'
 import { db, save, bizFor, id, type Biz, type Req, type Appt } from './store.ts'
-import { freeSlots, label, type Interval, type When } from './time.ts'
+import { freeSlots, label, midnight, type Interval, type When } from './time.ts'
 import { readMessage, aiName } from './ai.ts'
 import { authUrl, finishAuth, googleReady, googleBusy, googleInsert, googleMove, googleDelete } from './google.ts'
 
@@ -94,9 +94,11 @@ async function onCustomer(biz: Biz, chatId: number, via: Req['via'], name: strin
   // "nvm" right after we confirmed a booking takes that booking back.
   if (intent === 'other' && minsAgo !== undefined && minsAgo < 30 && /\b(nvm|never ?mind|forget it|changed my mind)\b/i.test(text)) intent = 'cancel'
   if (intent === 'ack' && !prev) return console.log(`[${biz.name}] ${name}: "${text}" -> ack, not shown`)
+  // Asking again for the time they already hold: offer to just confirm it.
+  const already = intent === 'book' && !!appt && when.atMin === (appt.start - midnight(appt.start)) / MIN && when.days.includes(midnight(appt.start))
   const slots = intent === 'book' || intent === 'move' ? await slotsFor(biz, when, intent === 'move' ? appt : undefined, full) : []
-  if (prev) Object.assign(prev, { text: full, at: Date.now(), intent, slots })
-  else db.reqs.push({ id: id(), ownerId: biz.ownerId, chatId, via, name, text: full, at: Date.now(), intent, slots, status: 'new' })
+  if (prev) Object.assign(prev, { text: full, at: Date.now(), intent, slots, already })
+  else db.reqs.push({ id: id(), ownerId: biz.ownerId, chatId, via, name, text: full, at: Date.now(), intent, slots, already, status: 'new' })
   save()
   console.log(`[${biz.name}] ${name}: "${full}" -> ${intent}, ${slots.length} slots`)
 }
@@ -217,9 +219,10 @@ function state(ownerId: number) {
     .filter(r => r.ownerId === ownerId && r.status === 'new')
     .sort((a, b) => a.at - b.at)
     .map(r => {
-      const options: { id: string; label: string }[] = r.slots.map(t => ({ id: `slot:${t}`, label: label(t, now) }))
+      const options: { id: string; label: string }[] = r.slots.slice(0, r.already ? 2 : 3).map(t => ({ id: `slot:${t}`, label: label(t, now) }))
       const appt = upcoming(ownerId, r.chatId)
       if (r.intent === 'cancel' && appt) options.push({ id: 'cancel', label: `Cancel ${label(appt.start, now)}` })
+      if (r.already && appt) options.unshift({ id: 'confirm', label: `Already booked ${label(appt.start, now)}` })
       options.push({ id: 'busy', label: 'Busy, reply later' }, { id: 'skip', label: 'Skip' })
       return { id: r.id, name: r.name, text: r.text, intent: r.intent, options }
     })
@@ -243,6 +246,11 @@ async function act(ownerId: number, reqId: string, option: string): Promise<stri
   }
 
   if (option === 'skip') return finish('Skipped')
+
+  if (option === 'confirm' && appt) {
+    await send(biz, req.chatId, req.via, `You're already booked ${spoken(appt.start)} ✓ See you then!`)
+    return finish(`Confirmed ${req.name} ${label(appt.start, Date.now())}`)
+  }
 
   if (option === 'busy') {
     const cur = booked(ownerId).find(a => a.start <= Date.now() && a.end > Date.now())
