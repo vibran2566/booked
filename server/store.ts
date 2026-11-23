@@ -34,6 +34,8 @@ export type Appt = {
   gid?: string // Google Calendar event id
   made?: number // when it was booked or last moved
   status: 'booked' | 'cancelled'
+  kind?: 'block' // time the owner blocked off (break, day off); no customer, chatId 0
+  proposed?: { start: number; at: number } // owner asked the customer to move to `start`, at time `at`; awaiting their reply
 }
 
 type Data = {
