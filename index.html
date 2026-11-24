@@ -28,6 +28,7 @@
       ol li + li { margin-top: 6px; }
       .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
       .card h2 { margin: 0; font-size: 16px; }
+      p a { color: var(--accent); }
       a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     </style>
   </head>
@@ -45,10 +46,8 @@
           <li>Open the dashboard to set your hours and appointment length.</li>
         </ol>
       </section>
+      <p><a href="/privacy">Privacy policy</a></p>
     </main>
-    <script>
-      fetch('/api/bot').then(r => r.json()).then(j => { document.getElementById('bot').href = `https://t.me/${j.bot}` }).catch(() => {})
-    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
