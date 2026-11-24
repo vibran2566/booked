@@ -109,8 +109,14 @@ dialog .stack { display: grid; gap: 14px; }
   <section id="signin" class="signin" hidden>
     <h1>Booked</h1>
     <p id="signin-err" class="err" hidden></p>
-    <p>To sign in, send <b>/admin</b> to the Booked bot on Telegram. It replies with a link that works once, for 10 minutes.</p>
+    <p>Sign in with the Telegram account your business uses. The Booked bot sends you a link; tap it and you're in.</p>
+    <a id="tg-signin" class="btn primary full" href="https://t.me/bookedhelperbot?start=admin" style="display:grid;place-items:center;text-decoration:none">Sign in with Telegram</a>
+    <p><small style="color:var(--muted)">Or send <b>/admin</b> to the bot yourself. The link works once, for 10 minutes.</small></p>
   </section>
+  <script>
+    // The bot's name comes from the server, so a renamed bot still gets the right link.
+    fetch('/api/bot').then(r => r.json()).then(j => { document.getElementById('tg-signin').href = `https://t.me/${j.bot}?start=admin` }).catch(() => {})
+  </script>
 
   <div id="app" hidden>
     <header><small>Booked</small><h1 id="biz"></h1></header>

@@ -150,7 +150,8 @@ async function onBotMessage(m: any) {
 
   const biz = bizFor(m.from.id, m.from.first_name)
   save()
-  if (text === '/admin') return reply(`Your Booked dashboard (the link works once, for 10 minutes):\n${loginLink(biz.ownerId)}`)
+  // "/start admin" is what the dashboard's "Sign in with Telegram" button sends.
+  if (text === '/admin' || text === '/start admin') return reply(`Your Booked dashboard (the link works once, for 10 minutes):\n${loginLink(biz.ownerId)}`)
   return reply(setupText(biz))
 }
 
@@ -487,6 +488,7 @@ const server = http.createServer(async (req, res) => {
       await tg('sendMessage', { chat_id: ownerId, text: 'Google Calendar connected ✓ New bookings will show up there.' })
       return res.writeHead(200, { 'Content-Type': 'text/html' }).end('<h2>Google Calendar connected ✓</h2><p>You can close this tab.</p>')
     }
+    if (url.pathname === '/api/bot') return json(res, 200, { bot: botName }) // public: the sign-in button needs it
     if (url.pathname === '/api/pair' && req.method === 'POST') return json(res, 200, newPair())
     if (url.pathname === '/api/pair') {
       const p = db.pairs[url.searchParams.get('id') ?? '']
