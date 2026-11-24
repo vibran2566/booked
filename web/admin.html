@@ -78,6 +78,7 @@ label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; font-wei
 input[type=text], input[type=number], input[type=time], select { min-height: 48px; width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); font-weight: 400; font-size: 16px; }
 .check { display: flex; align-items: center; gap: 10px; font-weight: 400; min-height: 44px; }
 .check input { width: 22px; height: 22px; accent-color: var(--accent); flex: none; }
+.check:has(input:disabled) { color: var(--muted); }
 .hours { display: grid; gap: 8px; }
 .hour { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 8px; align-items: center; min-height: 48px; }
 .hour .check { font-weight: 600; }
@@ -334,11 +335,15 @@ function twoTap(btn, label, go) {
   }
 }
 
+// Telegram lets Booked write to a customer only within 24 h of their last message, so past that the box is off.
+const notifyBox = (a, on) => !a.chat ? '' : `<label class="check"><input type="checkbox" name="notify" ${a.reach === 'ok' ? (on ? 'checked' : '') : 'disabled'}> Message ${esc(a.name)} on Telegram</label>
+  ${a.reach === 'old' ? `<p class="muted" style="margin:-8px 0 0">No message from ${esc(a.name)} in 24 h, so Telegram won't let Booked write. Text them yourself.</p>` : ''}`
+
 function openAppt(a) {
   if (!a) return
   const when = `${dayLong(a.start)} · ${hm(a.start)} – ${hm(a.end)}`
   openSheet(a.name, when, `
-    ${a.chat ? `<label class="check"><input type="checkbox" name="notify" checked> Message ${esc(a.name)} on Telegram</label>` : ''}
+    ${notifyBox(a, true)}
     <button class="btn full" id="move">Move to another time</button>
     <button class="btn danger full" id="cancel">${a.block ? 'Remove blocked time' : 'Cancel booking'}</button>`)
   const notify = () => !!sheet.querySelector('[name=notify]')?.checked
@@ -351,7 +356,7 @@ function openMove(a, notify) {
   const i = S.days.findIndex((d, k) => k < 14 && a.start < S.days[k + 1].t)
   openSheet(`Move ${a.name}`, `Now ${dayLong(a.start)} at ${hm(a.start)} · ${len(a)} min`, `
     ${daySelect(Math.max(0, i))}${pickerHtml}
-    ${a.chat ? `<label class="check"><input type="checkbox" name="notify" ${notify ? 'checked' : ''}> Message ${esc(a.name)} on Telegram</label>` : ''}
+    ${notifyBox(a, notify)}
     <button class="btn primary full" id="go">Move</button>`)
   const p = picker(sheet, { len: () => len(a), skip: a.id })
   const go = sheet.querySelector('#go')

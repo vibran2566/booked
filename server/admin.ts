@@ -5,7 +5,8 @@ import http from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { networkInterfaces } from 'node:os'
 import { db, save, id, type Biz, type Appt } from './store.ts'
-import { candidates, midnight, nextDays, spoken, type Interval } from './time.ts'
+import { candidates, label, midnight, nextDays, spoken, type Interval } from './time.ts'
+import type { Reach } from './schedule.ts'
 import { googleInsert, googleMove, googleDelete } from './google.ts'
 import { miniAppUser } from './tgauth.ts'
 
@@ -16,6 +17,7 @@ type Deps = {
   hold: (ownerId: number, label: string, reqId: string | undefined, run: () => Promise<string>) => { id: string; label: string; sendAt: number }
   undo: (ownerId: number, pendingId: string) => string
   notices: Map<number, { text: string; at: number }>
+  reach: (a: Appt) => Reach // whether Booked can message this booking's customer now
 }
 
 const MIN = 60_000
@@ -147,8 +149,9 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, url: U
   const clashes = async (start: number, end: number, skip?: string) =>
     (await deps.busyTimes(biz, start, end, skip)).some(x => x.start < end && x.end > start)
   const summary = (a: Appt) => `${a.name} (Booked)`
-  // Only Telegram customers get messages: manual bookings and blocked time have no chat.
-  const messages = (a: Appt) => !!b.notify && !!a.chatId && !a.kind
+  // Only Telegram customers Booked can still reach get messages: manual bookings and blocked
+  // time have no chat, and Telegram closes a business chat 24 h after the customer's last message.
+  const messages = (a: Appt) => !!b.notify && deps.reach(a) === 'ok'
 
   if (path === '/api/admin/logout' && post) {
     delete db.sessions[session.sid]
@@ -169,7 +172,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, url: U
       appts: db.appts
         .filter(a => a.ownerId === ownerId && a.status === 'booked' && a.end > days[0] && a.start < days[14])
         .sort((x, y) => x.start - y.start)
-        .map(a => ({ id: a.id, name: a.name, start: a.start, end: a.end, block: a.kind === 'block', chat: !!a.chatId })),
+        .map(a => ({ id: a.id, name: a.name, start: a.start, end: a.end, block: a.kind === 'block', chat: !!a.chatId, reach: deps.reach(a) })),
       reqs: db.reqs
         .filter(r => r.ownerId === ownerId && r.status === 'new')
         .sort((x, y) => x.at - y.at)
@@ -279,5 +282,4 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, url: U
   json(res, 404, { error: 'Not found' })
 }
 
-const hm = (t: number) =>
-  new Date(t).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' })
+const hm = (t: number) => label(t, Date.now()) // carries the date when the weekday alone could mean next week

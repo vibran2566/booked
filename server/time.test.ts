@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { askedTime, freeSlots, parseWhen, guessIntent, type Hours } from './time.ts'
+import { askedTime, freeSlots, parseWhen, guessIntent, label, spoken, type Hours } from './time.ts'
 import { card } from './plan.ts'
 
 // Wed 2026-11-25 10:00 local
@@ -113,4 +113,14 @@ test('card: asked-time row or note, proposal answers, never more than 5 rows', (
   assert.equal(no.note, 'Said no to Tmrw 1:00 PM')
   assert.deepEqual(no.options[0], { id: 'confirm', label: 'Keep Tmrw 3:45 PM' })
   assert.equal(card({ intent: 'book', slots: [] }, undefined, now).note, 'No free times found')
+})
+
+test('label and spoken add the date 6+ days out, so next week never reads as this week', () => {
+  assert.equal(label(at(25, 15), now), 'Today 3:00 PM')
+  assert.equal(label(at(26, 9), now), 'Tmrw 9:00 AM')
+  assert.equal(label(at(30, 9), now), 'Mon 9:00 AM') // 5 days out
+  assert.equal(label(new Date(2026, 11, 1, 9).getTime(), now), 'Tue Dec 1 9:00 AM') // 6 days out
+  assert.equal(label(new Date(2026, 11, 4, 9).getTime(), now), 'Fri Dec 4 9:00 AM') // next Friday
+  assert.equal(spoken(at(27, 9), now), 'Friday at 9:00 AM')
+  assert.equal(spoken(new Date(2026, 11, 4, 9).getTime(), now), 'Friday, December 4 at 9:00 AM')
 })

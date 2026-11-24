@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { extname, normalize } from 'node:path'
 import { db, save, bizFor, id, type Biz, type Req, type Appt } from './store.ts'
 import { askedTime, label, midnight, pickSlots, spoken as spokenAt, type Asked, type Interval, type When } from './time.ts'
-import { scheduleDays, moveSlots, walkInSlot, moveText, cancelText } from './schedule.ts'
+import { scheduleDays, moveSlots, walkInSlot, moveText, cancelText, reach, reachNote, proposalBusy, lateList, lateText, lateResult, type Reach } from './schedule.ts'
 import { aiName } from './ai.ts'
 import { planRequest, card, cardText, cardName } from './plan.ts'
 import { authUrl, finishAuth, googleReady, googleBusy, googleInsert, googleMove, googleDelete } from './google.ts'
@@ -47,6 +47,13 @@ const spoken = (t: number) => spokenAt(t, Date.now())
 
 const booked = (ownerId: number) => db.appts.filter(a => a.ownerId === ownerId && a.status === 'booked')
 
+// Last incoming customer message per business chat, for Telegram's 24 h reply window.
+// shortcut: in memory, seeded from saved requests, so after a restart a chat whose last message was a bare "thanks" counts as too old until they write again; persist it in the store if that bites.
+const lastIn = new Map<string, number>()
+const chatKey = (ownerId: number, chatId: number) => `${ownerId}:${chatId}`
+for (const r of db.reqs) if (r.via === 'business') lastIn.set(chatKey(r.ownerId, r.chatId), Math.max(r.at, lastIn.get(chatKey(r.ownerId, r.chatId)) ?? 0))
+const reachOf = (a: Appt): Reach => reach(a, lastIn.get(chatKey(a.ownerId, a.chatId)), Date.now())
+
 async function busyTimes(biz: Biz, from: number, to: number, skipAppt?: string): Promise<Interval[]> {
   // skipAppt: the appointment being moved, so its own time counts as free.
   const skip = db.appts.find(a => a.id === skipAppt)
@@ -59,7 +66,7 @@ async function busyTimes(biz: Biz, from: number, to: number, skipAppt?: string):
       console.warn('Google busy lookup failed, using Booked calendar only:', (e as Error).message)
     }
   }
-  return [...mine, ...google]
+  return [...mine, ...proposalBusy(mine, Date.now(), skip), ...google]
 }
 
 async function slotsFor(biz: Biz, when: When, moving?: Appt, text = ''): Promise<{ slots: number[]; asked?: Asked }> {
@@ -190,6 +197,7 @@ async function onUpdate(u: any) {
       save()
       return
     }
+    lastIn.set(chatKey(biz.ownerId, bm.chat.id), bm.date * 1000)
     if (bm.text) await onCustomer(biz, bm.chat.id, 'business', bm.chat.first_name ?? 'Customer', bm.text)
     return
   }
@@ -229,7 +237,11 @@ function friendly(e: unknown): string {
   const msg = (e as Error).message
   // Telegram only lets business bots reply in chats the customer wrote to recently.
   if (msg.includes('BUSINESS_PEER_USAGE_MISSING')) return 'Chat too old for Booked. Reply on phone'
-  return `Not sent: ${msg.replace(/^Telegram \w+: /, '').slice(0, 40)}`
+  if (/blocked by the user|user is deactivated/.test(msg)) return 'Not sent: they blocked the bot'
+  if (msg.includes('Business is not connected')) return 'Not sent: Telegram Business is off'
+  if (/chat not found/i.test(msg)) return 'Not sent: chat not found'
+  if (msg.includes('Too Many Requests')) return 'Not sent: Telegram busy, try again'
+  return 'Not sent, try again' // the raw error is in the server log
 }
 
 // shortcut: held actions live in memory, so a server restart during the 5 s drops them (nothing is sent); persist them if restarts become common.
@@ -277,7 +289,8 @@ function state(ownerId: number) {
   const people = mine.filter(a => !a.kind) // blocked time isn't "with a client" or "next"
   const cur = people.find(a => a.start <= now && a.end > now)
   const next = people.find(a => a.start > now)
-  const walkIn = walkInSlot(mine, biz.hours, biz.slotMin, now)
+  const walkIn = walkInSlot([...mine, ...proposalBusy(mine, now)], biz.hours, biz.slotMin, now)
+  const lateTo = lateList(mine, now)
   const held = [...pending.values()].filter(p => p.ownerId === ownerId)
   const heldReqs = new Set(held.map(p => p.reqId))
   const latest = held.sort((a, b) => b.sendAt - a.sendAt)[0]
@@ -290,8 +303,11 @@ function state(ownerId: number) {
     now: cur && { name: cardName(cur.name), until: hm(cur.end) },
     next: next && { name: cardName(next.name), at: midnight(next.start) === midnight(now) ? hm(next.start) : label(next.start, now) },
     left: people.filter(a => a.start > now && midnight(a.start) === midnight(now)).length,
+    // Exactly who "Running late" messages, so the glasses name the person who gets it.
+    late: lateTo[0] ? { id: lateTo[0].id, name: cardName(lateTo[0].name), reach: reachOf(lateTo[0]) } : null,
+    lateAll: lateTo.filter(a => midnight(a.start) === midnight(now)).length, // "tell everyone left today"
     requests,
-    days: scheduleDays(mine, biz.hours, now).map(d => ({ ...d, appts: d.appts.slice(0, 20) })), // a glasses list holds 20 rows
+    days: scheduleDays(mine, biz.hours, now, reachOf).map(d => ({ ...d, appts: d.appts.slice(0, 20) })), // a glasses list holds 20 rows
     walkIn: walkIn && hm(walkIn),
     pending: latest && { id: latest.id, label: latest.label, sendAt: latest.sendAt },
     notice: notices.get(ownerId),
@@ -364,17 +380,28 @@ async function act(ownerId: number, reqId: string, option: string): Promise<stri
   return finish(`Booked ${req.name} ${label(start, Date.now())}`)
 }
 
-// The appointment "Running late" is about: the one in the chair (up to 15 min in) or the next.
-const nextUp = (ownerId: number) =>
-  booked(ownerId)
-    .filter(a => !a.kind && a.start > Date.now() - 15 * MIN)
-    .sort((a, b) => a.start - b.start)[0]
-
-async function late(ownerId: number, minutes: number, next = nextUp(ownerId)): Promise<string> {
+// Tells each customer their own shifted time. Customers Booked can't message are
+// skipped and named in the result, so the owner knows whom to text.
+async function late(ownerId: number, minutes: number, appts: Appt[]): Promise<string> {
   const biz = db.biz[ownerId]
-  if (!next) return 'No upcoming appointment'
-  await send(biz, next.chatId, next.via, `Running about ${minutes} min late, sorry! See you around ${hm(next.start + minutes * MIN)}.`)
-  return `Told ${next.name}: ${minutes} min late`
+  const told: string[] = []
+  const skipped: string[] = []
+  for (const a of appts) {
+    if (a.status !== 'booked') continue
+    const name = cardName(a.name)
+    if (reachOf(a) !== 'ok') {
+      skipped.push(name)
+      continue
+    }
+    try {
+      await send(biz, a.chatId, a.via, lateText(a.start, minutes))
+      told.push(name)
+    } catch (e) {
+      console.warn(`Late message to ${name} not sent:`, (e as Error).message)
+      skipped.push(name)
+    }
+  }
+  return lateResult(told, skipped, minutes)
 }
 
 // ---------- Owner-started changes from the glasses schedule ----------
@@ -407,6 +434,18 @@ async function apptAction(ownerId: number, action: string, b: any) {
     if (action !== 'cancel') return { toast: 'Blocked time has no customer' }
     return { pending: hold(ownerId, `Removing ${name} ${hm(a.start)}`, undefined, async () => (drop(biz, a), `Removed ${name}`)) }
   }
+  const r = reachOf(a)
+  if (r !== 'ok') {
+    // No chat, or outside Telegram's 24 h window: do the change, the owner tells them.
+    if (action !== 'cancel') return { toast: reachNote(r, name) }
+    return {
+      pending: hold(ownerId, `Cancelling ${name} ${label(a.start, now)} (no message)`, undefined, async () => {
+        if (a.status !== 'booked') return 'Already cancelled'
+        drop(biz, a)
+        return r === 'old' ? `Cancelled ${name}, text them yourself` : `Cancelled ${name}`
+      }),
+    }
+  }
   if (action === 'cancel') {
     return {
       pending: hold(ownerId, `Cancelling ${name} ${label(a.start, now)}`, undefined, async () => {
@@ -433,7 +472,7 @@ async function apptAction(ownerId: number, action: string, b: any) {
     }
   }
   const minutes = Math.min(60, Math.max(1, Number(b.minutes) || 10))
-  return { pending: hold(ownerId, `Telling ${name} ${minutes} min late`, undefined, () => late(ownerId, minutes, a)) }
+  return { pending: hold(ownerId, `Telling ${name} ${minutes} min late`, undefined, () => late(ownerId, minutes, [a])) }
 }
 
 // A walk-in takes the next free slot today, so Booked stops offering it.
@@ -511,7 +550,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, p ? 200 : 404, { token: p?.token ?? null })
     }
 
-    if (url.pathname === '/admin' || url.pathname.startsWith('/api/admin/')) return admin(req, res, url, { busyTimes, send, hold, undo, notices })
+    if (url.pathname === '/admin' || url.pathname.startsWith('/api/admin/')) return admin(req, res, url, { busyTimes, send, hold, undo, notices, reach: reachOf })
     if (!url.pathname.startsWith('/api/')) return serveApp(url.pathname, res)
 
     const ownerId = db.devices[(req.headers.authorization ?? '').replace(/^Bearer /, '')]
@@ -529,9 +568,15 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/late' && req.method === 'POST') {
       const b = await readBody(req)
       const minutes = Math.min(60, Math.max(1, Number(b.minutes) || 10))
-      const next = nextUp(ownerId)
-      if (!next) return json(res, 200, { toast: "No upcoming appointment" })
-      return json(res, 200, { pending: hold(ownerId, `Telling ${cardName(next.name)} ${minutes} min late`, undefined, () => late(ownerId, minutes)) })
+      // The recipients are fixed now, so the undo label and who gets the message always match.
+      const now = Date.now()
+      const all = lateList(booked(ownerId), now)
+      const to = b.all ? all.filter(a => midnight(a.start) === midnight(now)) : all.slice(0, 1)
+      const n = to.filter(a => reachOf(a) === 'ok').length
+      if (!to.length) return json(res, 200, { toast: 'No upcoming appointment' })
+      if (!n) return json(res, 200, { toast: b.all ? "Can't text any of them from Booked" : reachNote(reachOf(to[0]), cardName(to[0].name)) })
+      const what = b.all ? `${n} client${n > 1 ? 's' : ''}` : cardName(to[0].name)
+      return json(res, 200, { pending: hold(ownerId, `Telling ${what} ${minutes} min late`, undefined, () => late(ownerId, minutes, to)) })
     }
     if (url.pathname === '/api/appt/slots') return json(res, 200, await apptAction(ownerId, 'slots', { id: url.searchParams.get('id') }))
     const appt = req.method === 'POST' && url.pathname.match(/^\/api\/appt\/(cancel|propose|late)$/)
