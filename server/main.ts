@@ -7,7 +7,7 @@ import { scheduleDays, moveSlots, walkInSlot, moveText, cancelText } from './sch
 import { aiName } from './ai.ts'
 import { planRequest, card, cardText, cardName } from './plan.ts'
 import { authUrl, finishAuth, googleReady, googleBusy, googleInsert, googleMove, googleDelete } from './google.ts'
-import { admin, loginLink } from './admin.ts'
+import { admin, base, loginLink } from './admin.ts'
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN
 if (!TOKEN) throw new Error('Set TELEGRAM_BOT_TOKEN in .env')
@@ -150,9 +150,24 @@ async function onBotMessage(m: any) {
 
   const biz = bizFor(m.from.id, m.from.first_name)
   save()
-  // "/start admin" is what the dashboard's "Sign in with Telegram" button sends.
-  if (text === '/admin' || text === '/start admin') return reply(`Your Booked dashboard (the link works once, for 10 minutes):\n${loginLink(biz.ownerId)}`)
-  return reply(setupText(biz))
+  await ownerMenu(biz.ownerId)
+  // "/start admin" is what the landing page's "Sign in with Telegram" button sends.
+  if (text === '/admin' || text === '/start admin') {
+    if (!miniApp()) return reply(`Your Booked dashboard (the link works once, for 10 minutes):\n${loginLink(biz.ownerId)}`)
+    return tg('sendMessage', { chat_id: m.chat.id, text: 'Your Booked dashboard:', reply_markup: openBooked() })
+  }
+  return tg('sendMessage', { chat_id: m.chat.id, text: setupText(biz), ...(miniApp() ? { reply_markup: openBooked() } : {}) })
+}
+
+// The dashboard opens as a Telegram Mini App, signed in by Telegram itself. Mini
+// Apps need https, so this only kicks in once PUBLIC_URL is an https address.
+const miniApp = () => base().startsWith('https:')
+const openBooked = () => ({ inline_keyboard: [[{ text: 'Open Booked', web_app: { url: `${base()}/admin` } }]] })
+// Per-chat menu button: only owners see "Booked" next to the message box, customers never do.
+async function ownerMenu(ownerId: number) {
+  if (!miniApp()) return
+  await tg('setChatMenuButton', { chat_id: ownerId, menu_button: { type: 'web_app', text: 'Booked', web_app: { url: `${base()}/admin` } } })
+    .catch(e => console.warn('Menu button failed:', e.message))
 }
 
 async function onUpdate(u: any) {
@@ -161,7 +176,8 @@ async function onUpdate(u: any) {
     const biz = bizFor(c.user.id, c.user.first_name)
     biz.connId = c.is_enabled ? c.id : undefined
     save()
-    await tg('sendMessage', { chat_id: c.user_chat_id, text: c.is_enabled ? setupText(biz) : 'Booked is disconnected from your Telegram Business account.' })
+    await ownerMenu(biz.ownerId)
+    await tg('sendMessage', { chat_id: c.user_chat_id, text: c.is_enabled ? setupText(biz) : 'Booked is disconnected from your Telegram Business account.', ...(c.is_enabled && miniApp() ? { reply_markup: openBooked() } : {}) })
     return
   }
   const bm = u.business_message
@@ -533,4 +549,8 @@ const server = http.createServer(async (req, res) => {
 })
 
 server.listen(PORT, () => console.log(`Booked server on :${PORT} as @${botName}${DEMO ? ' (DEMO data)' : ''} (AI: ${aiName}, Google: ${googleReady ? 'ready' : 'off'})`))
-if (!DEMO) poll()
+if (!DEMO) {
+  // Existing owners get the Booked menu button without having to message the bot first.
+  for (const b of Object.values(db.biz)) await ownerMenu(b.ownerId)
+  poll()
+}

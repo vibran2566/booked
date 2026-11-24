@@ -7,6 +7,7 @@ import { networkInterfaces } from 'node:os'
 import { db, save, id, type Biz, type Appt } from './store.ts'
 import { candidates, midnight, nextDays, spoken, type Interval } from './time.ts'
 import { googleInsert, googleMove, googleDelete } from './google.ts'
+import { miniAppUser } from './tgauth.ts'
 
 // What the dashboard borrows from main.ts (calendar lookup, Telegram, the undo window).
 type Deps = {
@@ -24,7 +25,7 @@ const SESSION_MS = 30 * 24 * 60 * MIN
 // The phone is usually on the same Wi-Fi, so a private LAN address beats e.g. Tailscale's 100.x.
 const ips = () => Object.values(networkInterfaces()).flat().flatMap(i => (i && i.family === 'IPv4' && !i.internal ? [i.address] : []))
 const lanIp = () => ips().find(a => /^(192\.168|10|172\.(1[6-9]|2\d|3[01]))\./.test(a)) ?? ips()[0] ?? 'localhost'
-const base = () => process.env.PUBLIC_URL?.replace(/\/$/, '') ?? `http://${lanIp()}:${process.env.PORT ?? 8787}`
+export const base = () => process.env.PUBLIC_URL?.replace(/\/$/, '') ?? `http://${lanIp()}:${process.env.PORT ?? 8787}`
 
 export function loginLink(ownerId: number): string {
   const now = Date.now()
@@ -75,8 +76,11 @@ const minuteOfDay = (t: number) => new Date(t).getHours() * 60 + new Date(t).get
 const week = (biz: Biz) =>
   Array.from({ length: 7 }, (_, d) => (biz.hours.days.includes(d) ? biz.hours.byDay?.[d] ?? { open: biz.hours.open, close: biz.hours.close } : null))
 
+// Inside Telegram the page may run in an iframe (Telegram Web) where cookies are
+// blocked, so the Mini App sends its session id in a header instead.
 function cookieSession(req: http.IncomingMessage) {
-  const sid = req.headers.cookie?.match(/(?:^|;\s*)booked_admin=([\w-]+)/)?.[1] ?? ''
+  const header = req.headers['x-booked-session']
+  const sid = (typeof header === 'string' ? header : req.headers.cookie?.match(/(?:^|;\s*)booked_admin=([\w-]+)/)?.[1]) ?? ''
   const s = Object.hasOwn(db.sessions, sid) ? db.sessions[sid] : undefined
   return s && !s.login && s.expires > Date.now() && db.biz[s.ownerId] ? { sid, ownerId: s.ownerId } : undefined
 }
@@ -100,7 +104,19 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, url: U
   const post = req.method === 'POST'
   if (path === '/admin') {
     const page = await readFile('web/admin.html')
-    return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'Content-Security-Policy': "frame-ancestors 'none'" }).end(page)
+    // Framing only by Telegram Web, where the Mini App runs in an iframe.
+    return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'Content-Security-Policy': 'frame-ancestors https://web.telegram.org' }).end(page)
+  }
+
+  // Opened as a Telegram Mini App: Telegram's signed user data is the sign-in.
+  if (path === '/api/admin/tg' && post) {
+    const userId = miniAppUser(String((await readBody(req)).initData ?? ''), process.env.TELEGRAM_BOT_TOKEN ?? '')
+    if (!userId) return json(res, 401, { error: 'Telegram sign-in failed. Close and reopen Booked from the bot.' })
+    if (!db.biz[userId]) return json(res, 403, { error: 'This Telegram account has no Booked business yet. Send /start to the bot.' })
+    const sid = crypto.randomUUID()
+    db.sessions[sid] = { ownerId: userId, expires: Date.now() + SESSION_MS }
+    save()
+    return json(res, 200, { sid })
   }
 
   // Exchanged by the page with a POST, so a link preview fetching the URL can't use it up.

@@ -163,7 +163,11 @@ dialog .stack { display: grid; gap: 14px; }
 <dialog id="sheet"></dialog>
 <div id="toast" role="status" aria-live="polite" hidden><span></span><button type="button" hidden>Undo</button></div>
 
+<!-- Telegram's Mini App script: gives the page the signed user data it signs in with. -->
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script>
+const TG = window.Telegram?.WebApp?.initData ? window.Telegram.WebApp : null // null in a normal browser
+let SID = sessionStorage.getItem('booked_sid') || '' // Mini App session (cookies may be blocked inside Telegram)
 const WEEK = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const ORDER = [1, 2, 3, 4, 5, 6, 0] // hours listed Monday first
 let S = null // state from the server
@@ -180,7 +184,8 @@ const fromInput = v => (v ? Number(v.slice(0, 2)) * 60 + Number(v.slice(3, 5)) :
 const len = a => Math.round((a.end - a.start) / 60000)
 
 async function api(path, body) {
-  const r = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})
+  const headers = { 'Content-Type': 'application/json', ...(SID ? { 'X-Booked-Session': SID } : {}) }
+  const r = await fetch(path, body ? { method: 'POST', headers, body: JSON.stringify(body) } : { headers })
   const j = await r.json().catch(() => ({}))
   if (r.status === 401) signedOut(j.error)
   if (!r.ok) throw new Error(j.error || 'Something went wrong')
@@ -458,6 +463,8 @@ $('#form').addEventListener('submit', async e => {
 })
 $('#logout').onclick = async () => {
   await api('/api/admin/logout', {}).catch(() => {})
+  SID = ''
+  sessionStorage.removeItem('booked_sid')
   signedOut()
 }
 
@@ -509,6 +516,16 @@ function undoToast(p) {
 }
 
 async function start() {
+  if (TG) {
+    TG.ready()
+    TG.expand()
+    try {
+      SID = (await api('/api/admin/tg', { initData: TG.initData })).sid
+      sessionStorage.setItem('booked_sid', SID)
+    } catch (e) {
+      return signedOut(e.message)
+    }
+  }
   const token = new URLSearchParams(location.search).get('login')
   if (token) {
     history.replaceState(null, '', '/admin') // the link works once; don't keep it in history

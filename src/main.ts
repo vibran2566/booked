@@ -70,7 +70,7 @@ const list = (id: number, name: string, y: number, rows: number, items: string[]
     itemContainer: new ListItemContainerProperty({ itemCount: items.length, itemName: items, itemWidth: W, isItemSelectBorderEn: 1 }),
   })
 
-type Screen = 'home' | 'request' | 'late' | 'days' | 'day' | 'appt' | 'move' | 'pair'
+type Screen = 'home' | 'menu' | 'request' | 'late' | 'days' | 'day' | 'appt' | 'move' | 'pair'
 let screen: Screen | null = null
 let state: State | null = null
 let skew = 0 // server clock minus ours, for the undo countdown
@@ -80,7 +80,6 @@ let dayAppts: Appt[] = [] // as shown when the day opened; later polls don't red
 let appt: Appt | null = null // the appointment open in the schedule (or the late screen's target)
 let rows: Option[] = [] // the list rows on screen; clicks arrive as a row index
 let statusShown = ''
-let rowsShown = ''
 let toast = ''
 let toastUntil = 0
 let lastNotice = -1
@@ -91,7 +90,6 @@ async function show(next: Screen, page: { textObject?: TextContainerProperty[]; 
   if (screen === null) await bridge.createStartUpPageContainer(new CreateStartUpPageContainer({ containerTotalNum, ...page }))
   else await bridge.rebuildPageContainer(new RebuildPageContainer({ containerTotalNum, ...page }))
   screen = next
-  if (next !== 'home') rowsShown = ''
 }
 
 function flash(message: string) {
@@ -109,7 +107,7 @@ async function refresh() {
   lastNotice = Math.max(lastNotice, at)
 }
 
-// ---------- Home: one status line and a few buttons ----------
+// ---------- Home: one or two quiet lines; a tap brings up the buttons ----------
 
 function status(s: State): string {
   if (s.pending) {
@@ -122,29 +120,31 @@ function status(s: State): string {
   return s.next ? `Next: ${s.next.name} · ${s.next.at}${left}` : 'Nothing booked next'
 }
 
-function homeRows(s: State): Option[] {
+// The second line says what a tap does right now, and only when it matters.
+function homeText(s: State): string {
   const n = s.requests.length
-  return [
-    ...(s.pending ? [{ id: 'undo', label: 'Undo' }] : []),
-    ...(n ? [{ id: 'requests', label: `> ${n} new request${n > 1 ? 's' : ''}` }] : []),
-    { id: 'schedule', label: 'Schedule' },
-    ...(s.next || s.now ? [{ id: 'late', label: 'Running late' }] : []),
-  ]
+  const hint = s.pending ? 'Tap to undo' : n ? `> ${n} new request${n > 1 ? 's' : ''} · tap` : ''
+  return hint ? `${status(s)}\n${hint}` : status(s)
 }
 
 async function renderHome() {
   if (!state) return
-  const line = status(state)
-  const r = homeRows(state)
-  const key = r.map(o => o.label).join('|')
-  if (screen !== 'home' || key !== rowsShown) {
-    rows = r
-    await show('home', { textObject: [text(1, 'status', 0, 40, line)], listObject: [list(2, 'home', 40, r.length, r.map(o => o.label))] })
-    rowsShown = key
-  } else if (line !== statusShown) {
-    await bridge.textContainerUpgrade(new TextContainerUpgrade({ containerID: 1, containerName: 'status', content: line }))
-  }
-  statusShown = line
+  const content = homeText(state)
+  if (screen !== 'home') await show('home', { textObject: [text(1, 'status', 0, 72, content, 1)] })
+  else if (content !== statusShown) await bridge.textContainerUpgrade(new TextContainerUpgrade({ containerID: 1, containerName: 'status', content }))
+  statusShown = content
+}
+
+// The buttons, shown only after a tap on home; double-tap goes back to the quiet view.
+async function openMenu() {
+  if (!state) return
+  const n = state.requests.length
+  rows = [
+    ...(n ? [{ id: 'requests', label: `> ${n} new request${n > 1 ? 's' : ''}` }] : []),
+    { id: 'schedule', label: 'Schedule' },
+    ...(state.next || state.now ? [{ id: 'late', label: 'Running late' }] : []),
+  ]
+  await show('menu', { textObject: [text(1, 'menu-status', 0, 40, status(state))], listObject: [list(2, 'menu', 40, rows.length, rows.map(o => o.label))] })
 }
 
 // ---------- Request card ----------
@@ -255,11 +255,27 @@ async function onEvent(e: EvenHubEvent) {
   if (types.includes(OsEventTypeList.DOUBLE_CLICK_EVENT)) {
     // Back one level; from home, exit.
     if (screen === 'home' || screen === 'pair') await bridge.shutDownPageContainer(1)
+    else if (screen === 'menu') await renderHome()
     else if (screen === 'day') await openDays()
     else if (screen === 'appt') await openDay(day)
     else if ((screen === 'move' || screen === 'late') && appt) await openAppt(appt)
     else await renderHome()
     return
+  }
+  // Home is a text view: a tap undoes the held action, or brings up the buttons.
+  if (screen === 'home' && types.includes(OsEventTypeList.CLICK_EVENT)) {
+    busy = true
+    try {
+      if (state?.pending) {
+        flash((await api<{ toast: string }>('/api/undo', { id: state.pending.id })).toast)
+        await refresh()
+      } else return void (await openMenu())
+    } catch (err) {
+      flash(`Couldn't undo: ${(err as Error).message}`)
+    } finally {
+      busy = false
+    }
+    return void (await renderHome())
   }
   if (typeOf(e.listEvent) !== OsEventTypeList.CLICK_EVENT) return
   // The host sends only the row index (no name), and drops it when it is 0.
@@ -268,13 +284,12 @@ async function onEvent(e: EvenHubEvent) {
 
   busy = true
   try {
-    if (screen === 'home') {
+    if (screen === 'menu') {
       if (opt.id === 'requests' && state?.requests[0]) return void (await openRequest(state.requests[0]))
       if (opt.id === 'schedule') return void (await openDays())
       if (opt.id === 'late') return void (await openLate(null))
-      if (opt.id === 'undo' && state?.pending) flash((await api<{ toast: string }>('/api/undo', { id: state.pending.id })).toast)
     } else if (screen === 'request' && open) {
-      // Held for 5 s on the server; home shows the countdown and an Undo button.
+      // Held for 5 s on the server; home shows the countdown, and a tap undoes it.
       const r = await api<{ toast?: string }>('/api/act', { id: open.id, option: opt.id })
       open = null
       if (r.toast) flash(r.toast)
