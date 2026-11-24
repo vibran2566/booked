@@ -14,6 +14,10 @@ import {
 // ?api= points the app at another server, e.g. the demo server on :8788.
 const API = new URLSearchParams(location.search).get('api') ?? import.meta.env.VITE_API_BASE ?? ''
 
+// The phone screen's links (index.html): a packaged build isn't served by the Booked server, so they need its address.
+if (API) document.querySelectorAll<HTMLAnchorElement>('a[href^="/"]').forEach(a => (a.href = API + a.getAttribute('href')))
+fetch(`${API}/api/bot`).then(r => r.json()).then(j => { document.querySelector<HTMLAnchorElement>('#bot')!.href = `https://t.me/${j.bot}?start=setup` }).catch(() => {})
+
 type Option = { id: string; label: string }
 type Request = { id: string; name: string; text: string; intent: string; options: Option[]; note?: string }
 // Whether Booked can message a customer: none = no Telegram chat (added by hand),

@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Booked privacy policy</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f5f4f0; --text: #1c1c1e; --muted: #5f5f66; --accent: #1d6b57;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #111213; --text: #ececec; --muted: #a3a3a8; --accent: #6cc5a9; }
+}
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-text-size-adjust: 100%; }
+main { max-width: 640px; margin: 0 auto; padding: 32px 16px 48px; }
+h1 { font-size: 28px; margin: 0 0 4px; }
+h2 { font-size: 19px; margin: 28px 0 6px; }
+p, li { overflow-wrap: anywhere; }
+small { color: var(--muted); }
+a { color: var(--accent); }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Booked privacy policy</h1>
+  <small>Last updated 24 November 2026</small>
+
+  <p>Booked helps a small business answer appointment requests from Telegram on Even Realities G2 glasses. Each business runs its own Booked server, and that business decides who can see its data. This page explains what Booked handles for them.</p>
+
+  <h2>What Booked processes</h2>
+  <ul>
+    <li><b>Customer messages</b> sent to the business in Telegram chats the owner connects to Booked, or sent to the Booked bot through the business's booking link.</li>
+    <li><b>Names</b> as Telegram shows them (the customer's first name and the owner's).</li>
+    <li><b>Appointments</b>: times, the customer's name and their Telegram chat, plus time the owner blocks off.</li>
+    <li><b>Owner settings</b>: business name, opening hours, appointment length, and which glasses are linked.</li>
+  </ul>
+  <p>Booked does not read chats the owner leaves out in Telegram's Chatbots settings. We recommend owners exclude their contacts, so chats with family and friends never reach Booked.</p>
+
+  <h2>Where it goes</h2>
+  <ul>
+    <li><b>Telegram</b> delivers the messages and sends the replies the owner picks.</li>
+    <li><b>OpenAI API</b> (when the business has set an OpenAI key): each customer message is sent to OpenAI to work out what the customer wants and which day and time they mean. OpenAI does not use API data to train its models. Without a key, Booked reads messages with simple rules on its own server and nothing goes to OpenAI.</li>
+    <li><b>Google Calendar</b> (only if the owner connects it): Booked reads busy times from the owner's calendar and adds, moves or removes the appointments it makes.</li>
+    <li><b>The business's Booked server</b> stores everything above in one file. The glasses app only talks to that server; it holds no API keys.</li>
+  </ul>
+  <p>Booked never sells data, shows ads, or uses messages to train AI models.</p>
+
+  <h2>How long it is kept</h2>
+  <ul>
+    <li>Requests the owner has answered are deleted after 7 days.</li>
+    <li>Appointments are kept so the owner can see their schedule, until the owner deletes their data.</li>
+    <li>The owner can send <b>/delete</b> to the Booked bot to remove their business, customers, appointments and settings from the server.</li>
+    <li>The owner can send <b>/unlink</b> to disconnect their glasses.</li>
+    <li>Removing the bot in Telegram Business settings stops Booked from seeing new messages right away.</li>
+  </ul>
+
+  <h2>Customers</h2>
+  <p>If you message a business that uses Booked, the business owner sees your message on their glasses and picks the reply. Booked only replies with fixed messages about your appointment (booked, moved, cancelled, running late, busy). To have your data removed, ask the business.</p>
+
+  <h2>Contact</h2>
+  <p>Questions about a booking go to the business you messaged. Questions about Booked itself: open an issue at <a href="https://github.com/vibran2566/booked/issues">github.com/vibran2566/booked</a>.</p>
+</main>
+</body>
+</html>

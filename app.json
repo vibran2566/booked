@@ -1,11 +1,17 @@
 {
-  "package_id": "com.example.evenhubminimal",
+  "package_id": "com.bookedapp.booked",
   "edition": "202601",
   "name": "Booked",
   "version": "0.1.0",
   "min_app_version": "2.2.10",
   "min_sdk_version": "0.0.16",
   "entrypoint": "index.html",
-  "permissions": [],
+  "permissions": [
+    {
+      "name": "network",
+      "desc": "Talks to your own Booked server to show new customer requests and your schedule, and to send the replies you pick.",
+      "whitelist": ["https://vibran.tail50386a.ts.net:10000"]
+    }
+  ],
   "supported_languages": ["en"]
 }

@@ -4,7 +4,7 @@
 //   npm run stress            all cases
 //   npm run stress -- move    only cases whose id contains "move"
 // Needs OPENAI_API_KEY in .env (without it the rule parser is tested instead).
-import { writeFileSync } from 'node:fs'
+import { writeFileSync, mkdirSync } from 'node:fs'
 import { planRequest, card, cardText } from '../server/plan.ts'
 import { askedTime, label, midnight, pickSlots, type Asked, type Hours, type Intent, type Interval } from '../server/time.ts'
 
@@ -260,5 +260,6 @@ const lines = results.map(r => {
 })
 const failed = results.filter(r => r.problems.length).length
 const report = `${lines.join('\n')}\n\n${results.length - failed}/${results.length} passed (${process.env.OPENAI_API_KEY ? 'OpenAI ' + (process.env.OPENAI_MODEL ?? 'gpt-4.1-mini') : 'rules only'})\n`
+mkdirSync('data', { recursive: true })
 writeFileSync('data/stress-report.txt', report)
 console.log(report)

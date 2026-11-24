@@ -10,12 +10,12 @@ import { authUrl, finishAuth, googleReady, googleBusy, googleInsert, googleMove,
 import { admin, base, loginLink, readBody } from './admin.ts'
 import { limiter, newCode, offered } from './limits.ts'
 
-const TOKEN = process.env.TELEGRAM_BOT_TOKEN
-if (!TOKEN) throw new Error('Set TELEGRAM_BOT_TOKEN in .env')
-const TG_API = process.env.TELEGRAM_API ?? 'https://api.telegram.org' // tests point this at a fake Telegram
-const PORT = Number(process.env.PORT ?? 8787)
-// Demo mode (npm run demo): sample data, no Telegram polling, replies are logged instead of sent.
+// Demo mode (npm run demo): sample data, no Telegram at all, replies are logged instead of sent.
 const DEMO = process.env.DEMO === '1'
+const TOKEN = process.env.TELEGRAM_BOT_TOKEN
+if (!TOKEN && !DEMO) throw new Error('Set TELEGRAM_BOT_TOKEN in .env (or try npm run demo, which needs no keys)')
+const PORT = Number(process.env.PORT ?? 8787)
+const TG_API = process.env.TELEGRAM_API ?? 'https://api.telegram.org' // tests point this at a fake Telegram
 const MIN = 60_000
 const DAY = 24 * 60 * MIN
 
@@ -38,7 +38,8 @@ async function tg(method: string, params: object = {}, retried = false): Promise
   return j.result
 }
 
-const botName: string = (await tg('getMe')).username
+// The demo never calls Telegram, so it runs from a fresh clone with no .env.
+const botName: string = DEMO ? 'your_booked_bot' : (await tg('getMe')).username
 
 async function send(biz: Biz, chatId: number, via: 'business' | 'bot', text: string) {
   if (!chatId) throw new Error('No Telegram chat') // manual bookings and blocked time (chatId 0) are never messaged
@@ -126,19 +127,35 @@ async function bizForConnection(connId: string): Promise<Biz | undefined> {
   return biz
 }
 
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+
+// "Mon–Sat 9:00 AM–7:00 PM" or "Mon–Wed, Fri 9:00 AM–5:00 PM"; "Mon–Sat, set per day" when the hours differ by day.
+function hoursText(h: Biz['hours']): string {
+  const runs: number[][] = [] // consecutive open days, Monday first
+  for (const d of [1, 2, 3, 4, 5, 6, 0].filter(d => h.days.includes(d))) {
+    const run = runs.at(-1)
+    if (run && (run.at(-1)! + 1) % 7 === d) run.push(d)
+    else runs.push([d])
+  }
+  if (!runs.length) return 'closed every day'
+  const days = runs.map(r => (r.length > 2 ? `${DAY_NAMES[r[0]]}–${DAY_NAMES[r.at(-1)!]}` : r.map(d => DAY_NAMES[d]).join(', '))).join(', ')
+  const t = (m: number) => hm(new Date(2000, 0, 1).setHours(0, m))
+  const spans = new Set(h.days.map(d => h.byDay?.[d] ?? h).map(s => `${t(s.open)}–${t(s.close)}`))
+  return spans.size === 1 ? `${days} ${[...spans][0]}` : `${days}, set per day`
+}
+
 function setupText(biz: Biz): string {
-  const days = biz.hours.days.length === 6 && !biz.hours.days.includes(0) ? 'Mon–Sat' : 'open days'
-  const t = (m: number) => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`
   return [
     `Booked setup for ${biz.name}`,
     '',
-    `1. Telegram Business: ${biz.connId ? 'connected ✓' : `Settings → Telegram Business → Chatbots → add @${botName}`}`,
+    `1. Telegram Business (needs Telegram Premium): ${biz.connId ? 'connected ✓' : `Settings → Telegram Business → Chatbots → add @${botName}`}`,
+    '   In Chatbots → Exclude, pick "My contacts" so chats with family and friends stay private.',
+    `   No Premium? Share this link and customers book through the bot: https://t.me/${botName}?start=b${biz.ownerId}`,
     `2. Calendar: ${biz.google ? 'Google Calendar connected ✓' : googleReady ? `Booked keeps your calendar. To use Google Calendar instead, open:\n${authUrl(biz.ownerId)}` : 'Booked keeps your calendar.'}`,
     '3. Glasses: open Booked on your G2 and send me the 6-digit code it shows.',
     '',
-    `Hours: ${biz.hours.byDay ? 'set per day' : `${days} ${t(biz.hours.open)}–${t(biz.hours.close)}`}, ${biz.slotMin}-min appointments.`,
-    'Dashboard (hours, schedule, blocked time): send /admin for a sign-in link.',
-    `No Telegram Business? Customers can book through: https://t.me/${botName}?start=b${biz.ownerId}`,
+    `Hours: ${hoursText(biz.hours)}, ${biz.slotMin}-min appointments. Change them in the dashboard: send /admin.`,
+    `Privacy: ${process.env.OPENAI_API_KEY ? 'customer messages are read by OpenAI to understand the times they ask for. ' : ''}Details: ${base()}/privacy`,
   ].join('\n')
 }
 
@@ -665,6 +682,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { token: p.token })
     }
 
+    if (url.pathname === '/privacy') return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(await readFile('web/privacy.html'))
     if (url.pathname === '/admin' || url.pathname.startsWith('/api/admin/')) return admin(req, res, url, { busyTimes, send, hold, undo, notices, reach: reachOf })
     if (!url.pathname.startsWith('/api/')) return serveApp(url.pathname, res)
 
