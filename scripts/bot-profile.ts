@@ -20,7 +20,7 @@ const description = `Booked answers appointment requests for small businesses: b
 
 Customers: just write the way you normally would, e.g. "can I come Friday after 5?". The owner sees your message on their glasses and confirms a time with one tap.
 
-Business owners: tap Start to connect your Telegram Business account and your Even G2 glasses.`
+Business owners: send /start setup to connect your Telegram Business account and your Even G2 glasses.`
 
 await tg('setMyName', { name: 'Booked' })
 await tg('setMyDescription', { description })
