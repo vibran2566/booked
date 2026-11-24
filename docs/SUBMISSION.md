@@ -1,0 +1,48 @@
+# Booked: submission drafts
+
+Drafts for the DoraHacks form. Edit freely.
+
+## One-sentence pitch
+
+Booked lets a barber answer "can I come tomorrow after 4?" from their Even G2 glasses with one tap, without putting the clippers down.
+
+## Short description
+
+**Problem.** People who work with their hands (barbers, tattoo artists, personal trainers, tutors, nail techs) get booking requests by message all day, while they're busy with a client. Answering means stopping, unlocking a phone, checking the calendar and typing a reply. If they don't, the customer books somewhere else.
+
+**Who it's for.** Solo and small appointment-based businesses that already take bookings in Telegram, often in more than one language.
+
+**How it works.** The owner adds the Booked bot to their Telegram Business account (or shares a booking link with the bot if they don't have Premium). When a customer writes, the Booked server reads the message with OpenAI, in any language, into what they want (book, move, cancel) and when, checks the owner's opening hours, Booked's calendar and optionally Google Calendar, and sends a card to the G2 glasses: the customer's message and up to three free times that fit. One tap on the ring or temple replies to the customer in Telegram and books the time, after a 5-second undo window. From the glasses the owner can also browse the week, ask a customer to move, cancel, block a walk-in, or tell the next client they're running late. A dashboard, which opens as a Telegram Mini App, sets hours and appointment length and adds bookings by hand.
+
+Safety: the owner taps every reply; replies come from fixed templates, so a message can't make Booked say anything else; the customer is told before the calendar changes; keys live only on the server.
+
+**Tracks.** 01 Messaging (Telegram Business read and write from the glasses) and 04 AI & Work (an AI message reader that turns customer texts into one-tap actions). Also aiming for Best Telegram integration: Business mode, a plain-bot booking link, and a Mini App dashboard with Telegram sign-in.
+
+## Feature requests (5)
+
+1. **Even Hub: show something while the app isn't open.** Booked is only useful if the owner sees a new request without opening the app first. Please add a notification API (a one-line alert on the glasses from a backgrounded app, or from a server push) or let third-party apps put a widget on the G2 dashboard ("2 new requests · Next: Maria 3:15 PM").
+2. **Even Hub: reliable list events.** List click events carry `currentSelectItemIndex` but drop it when it is 0 (the protobuf default), and never carry the item name, so apps have to keep their own copy of the rows and guess at index 0. Please always send the index and the item name, and let apps set which row starts selected.
+3. **Even Hub: network permissions for self-hosted backends.** The network whitelist is fixed in `app.json` at pack time, but each Booked business runs its own server. Please let the user approve an origin at runtime (e.g. after scanning a QR code from their server), so one store build can talk to any owner's server without a package per business.
+4. **Telegram Bot API: let business bots message a customer with an upcoming appointment after 24 hours.** Business bots can only write in chats where the customer wrote in the last 24 hours (`BUSINESS_PEER_USAGE_MISSING`). That rules out appointment reminders and "the barber is running late" for a booking made two days ago. A limited allowance (e.g. a set number of messages per chat, or messages the business owner approved) would cover it.
+5. **Telegram Bot API: tell business bots which chats the owner excluded, and let them ask for more.** A bot can't tell whether a silent chat is excluded in the owner's Chatbots settings or just quiet, so it can't say "Maria's chat is excluded; include it to book her here". A field on `BusinessConnection` listing the access rules (all chats, contacts excluded, etc.) would let bots explain their own setup.
+
+## Video script (3:00)
+
+Shot list with voice-over. Real Telegram accounts on two phones (owner and customer); the glasses view from the simulator or a G2 capture, cut in next to the shop shots.
+
+| Time | Picture | Voice-over / on screen |
+|---|---|---|
+| 0:00–0:12 | Close-up: a barber's hands with clippers, a client in the chair. A phone on the counter buzzes; the barber glances at it, can't pick it up. | "Every barber knows this: a booking request comes in while your hands are full." |
+| 0:12–0:25 | Customer's phone: they type in Russian, "Можно записаться на пятницу в 2?" (Can I book Friday at 2?). Send. | "This customer writes in Russian. Booked reads it in any language." |
+| 0:25–0:45 | Glasses view: home shows "> 1 new request · tap". Tap. The card: the customer's name, "Fri at 2?", and rows "Fri 2:00 PM", "Fri 2:45 PM", "Fri 3:30 PM", "Busy, reply later". | "One tap opens the card: what they asked, and the free times that actually fit the calendar." |
+| 0:45–1:00 | Barber taps once (ring or temple), hands stay on the clippers. Glasses: "Booking Fri 2:00 PM in 5s · Tap to undo". Then the customer's phone: "Booked you Fri 2:00 PM ✓ See you then!" | "One tap, and the customer has an answer. In their chat, from the barber's own account." |
+| 1:00–1:15 | Second request arrives. Tap the wrong time; the countdown shows; tap to undo: "Undone". Pick the right one. | "Every reply waits five seconds. Tap to take it back." |
+| 1:15–1:35 | Menu → Schedule → Today. Rows: "Now Dan", "3:15 PM Maria", "+ Walk-in at 5:00 PM". Open Maria → "Ask to move" → pick "4:30 PM". | "The whole week is on the glasses. Need to shuffle? Ask a client to move." |
+| 1:35–1:55 | Maria's phone: "Hi Maria, could we move your appointment from today at 3:15 PM to 4:30 PM? Reply yes, or tell me a time that works." She replies "yes". Glasses: her card with the row "Move to 4:30 PM (they said yes)"; tap. Her phone: "Moved you to 4:30 PM ✓". | "She says yes. Booked reads the yes, and one tap moves her." |
+| 1:55–2:25 | Owner's phone, sped up: Telegram → Settings → Telegram Business → Chatbots → add @bot, Exclude: My contacts. The bot's setup checklist. Glasses show a 4-digit code, typed into the bot: "Glasses linked ✓". The Mini App dashboard: hours Mon–Sat 9:00 AM–7:00 PM. | "Setup takes 30 seconds: add the bot to Telegram Business, keep your contacts private, send the code from your glasses." |
+| 2:25–2:45 | Slide: "Safe by design". Four lines: You tap every reply. Fixed reply templates: a message can't make Booked say anything else. 5-second undo. The customer hears before the calendar changes. | "The AI reads messages; it never writes them. Nothing goes out without your tap." |
+| 2:45–3:00 | Back in the shop, the barber finishing a cut. End card: "Booked. Answer bookings without putting your tools down." Repo link. | "Millions of small businesses take bookings in chat. Booked turns each one into a tap: free to start, a monthly plan per chair when it saves you a few no-answers a week." |
+
+## Business pitch (for the last 15 seconds and the form)
+
+Small appointment businesses lose bookings when they can't answer fast. Booked needs no new app for their customers: it works in the Telegram chats they already use. Pricing idea: free for one chair with a monthly request cap, then a flat monthly fee per chair; the hosted version removes the need to run a server.
