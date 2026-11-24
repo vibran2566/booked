@@ -27,6 +27,7 @@ export async function planRequest(o: {
   prevText?: string // the customer's still-unanswered request, if any
   now: number
   booking?: Booking // their next booking
+  ai?: boolean // false: read with the rule parser only
   slotsFor: (when: When, moving?: Interval, text?: string) => Promise<{ slots: number[]; asked?: Asked }>
 }): Promise<Plan | null> {
   // Follow-ups ("yo" then "can I get in at 2:30 wed") join the unanswered request.
@@ -39,7 +40,7 @@ export async function planRequest(o: {
     ? `The customer has a booking ${spoken(b.start, o.now)}${minsAgo !== undefined ? `, confirmed ${minsAgo} min ago` : ''}.` +
       (p ? ` ${Math.max(0, Math.round((o.now - p.at) / MIN))} min ago we asked them to move it to ${spoken(p.start, o.now)} and are waiting for their answer.` : '')
     : 'The customer has no booking.'
-  let { intent, when, gist, reply } = await readMessage(full, o.now, context)
+  let { intent, when, gist, reply } = await readMessage(full, o.now, context, o.ai ?? true)
   // Nothing to move or cancel: a move is a new booking, a cancel just a message.
   if (!b && (intent === 'move' || (intent === 'other' && guessIntent(o.text) === 'move'))) intent = 'book'
   if (!b && intent === 'cancel') intent = 'other'

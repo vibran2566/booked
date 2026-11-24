@@ -225,11 +225,19 @@ async function openMove(a: Appt) {
 // ---------- Pairing ----------
 
 async function pair() {
-  const { pairId, code, bot } = await (await fetch(`${API}/api/pair`, { method: 'POST' })).json()
+  const r = await fetch(`${API}/api/pair`, { method: 'POST' })
+  if (!r.ok) {
+    // 429: too many codes waiting on the server. The main loop calls pair() again.
+    await show('pair', { textObject: [text(1, 'pair', 0, 96, 'Booked: pairing is busy, retrying in a minute...', 1)] })
+    return new Promise(done => setTimeout(done, 60_000))
+  }
+  const { pairId, code, bot } = await r.json()
   await show('pair', { textObject: [text(1, 'pair', 0, 96, `Link Booked: send ${code}\nto @${bot} on Telegram`, 1)] })
   for (;;) {
     await new Promise(r => setTimeout(r, 2000))
-    const p = await (await fetch(`${API}/api/pair?id=${pairId}`)).json()
+    const res = await fetch(`${API}/api/pair?id=${pairId}`).catch(() => null) // a network blip keeps the code
+    if (res?.status === 404 || res?.status === 410) return // expired: the main loop gets a fresh code
+    const p = res?.ok ? await res.json() : {}
     if (p.token) {
       token = p.token
       await bridge.setLocalStorage('booked_token', token)

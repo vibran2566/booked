@@ -1,4 +1,5 @@
-import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs'
+import { readFileSync, writeFileSync, renameSync, mkdirSync, copyFileSync } from 'node:fs'
+import { dirname } from 'node:path'
 import type { Asked, Hours, Intent } from './time.ts'
 
 export type Biz = {
@@ -47,7 +48,7 @@ type Data = {
   devices: Record<string, number> // device token -> ownerId
   pairs: Record<string, { code: string; ownerId?: number; token?: string; expires: number }>
   customers: Record<string, number> // plain-bot customer chat -> ownerId
-  oauth: Record<string, number> // OAuth state nonce -> ownerId
+  oauth: Record<string, { ownerId: number; expires: number }> // OAuth state nonce
   sessions: Record<string, { ownerId: number; expires: number; login?: boolean }> // dashboard: one-time login tokens and signed-in sessions
   offset: number // Telegram getUpdates offset
 }
@@ -55,21 +56,53 @@ type Data = {
 const FILE = process.env.STORE ?? 'data/store.json'
 
 // shortcut: one JSON file rewritten on every change; move to SQLite if more than a few businesses use it.
-function load(): Data {
+// Starts empty only when there is no file yet. Any other read or parse error
+// crashes the server: starting empty would overwrite the real data on the next save.
+export function load(file = FILE): Data {
+  let s: string
   try {
-    return JSON.parse(readFileSync(FILE, 'utf8'))
-  } catch {
+    s = readFileSync(file, 'utf8')
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
     return { biz: {}, reqs: [], appts: [], devices: {}, pairs: {}, customers: {}, oauth: {}, sessions: {}, offset: 0 }
   }
+  return JSON.parse(s.replace(/^\uFEFF/, '')) // a BOM, e.g. after editing the file in Notepad
 }
 
 export const db = load()
 db.sessions ??= {} // stores written before the dashboard existed
 
 export function save() {
-  mkdirSync('data', { recursive: true })
+  mkdirSync(dirname(FILE), { recursive: true })
   writeFileSync(FILE + '.tmp', JSON.stringify(db, null, 1))
-  renameSync(FILE + '.tmp', FILE) // atomic replace so a crash never leaves half a file
+  try {
+    copyFileSync(FILE, FILE + '.bak') // the previous version, in case a bad write slips through
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+  }
+  // Atomic replace so a crash never leaves half a file. Windows refuses it while another
+  // process (antivirus, backup, a reader) has the file open, so retry for up to ~0.5 s.
+  for (let i = 0; ; i++) {
+    try {
+      return renameSync(FILE + '.tmp', FILE)
+    } catch (e) {
+      if (i >= 20 || !['EPERM', 'EBUSY', 'EACCES'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25)
+    }
+  }
+}
+
+const DAY = 24 * 60 * 60_000
+
+// Retention: handled requests (customer texts) go after 7 days; expired sign-ins,
+// sessions and pairing codes as soon as they expire.
+export function prune(now = Date.now()) {
+  db.reqs = db.reqs.filter(r => r.status === 'new' || r.at > now - 7 * DAY)
+  for (const [k, s] of Object.entries(db.sessions)) if (s.expires < now) delete db.sessions[k]
+  for (const [k, p] of Object.entries(db.pairs)) if (p.expires < now) delete db.pairs[k]
+  // Older stores kept a bare owner id with no expiry: those links are dropped too.
+  for (const [k, o] of Object.entries(db.oauth)) if (typeof o !== 'object' || o.expires < now) delete db.oauth[k]
+  save()
 }
 
 export const DEFAULT_HOURS: Hours = { open: 9 * 60, close: 19 * 60, days: [1, 2, 3, 4, 5, 6] }

@@ -10,7 +10,7 @@
     "pack": "npm run build && evenhub pack app.json dist",
     "simulate": "evenhub-simulator http://localhost:5173",
     "server": "node --env-file=.env --experimental-strip-types --no-warnings server/main.ts",
-    "test": "node --experimental-strip-types --no-warnings --test server/time.test.ts server/schedule.test.ts server/tgauth.test.ts",
+    "test": "node --experimental-strip-types --no-warnings --test server/time.test.ts server/schedule.test.ts server/tgauth.test.ts server/hardening.test.ts",
     "demo": "node --env-file=.env --experimental-strip-types --no-warnings server/demo.ts",
     "stress": "node --env-file=.env --experimental-strip-types --no-warnings eval/stress.ts"
   },

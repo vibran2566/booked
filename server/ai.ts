@@ -58,9 +58,10 @@ export type Reading = { intent: Intent; when: When; gist?: string; reply?: Reply
 // `context` describes the customer's current booking (and any move we proposed), so
 // "nvm" right after a confirmation reads as a cancel, "later" as a move, "yes" as
 // agreeing to our proposal.
-export async function readMessage(text: string, now: number, context = ''): Promise<Reading> {
+// `ai` false: rules only (the chat is over its OpenAI rate limit).
+export async function readMessage(text: string, now: number, context = '', ai = true): Promise<Reading> {
   const rules = { intent: guessIntent(text), when: parseWhen(text, now) }
-  if (!KEY) return rules
+  if (!KEY || !ai) return rules
   try {
     // Models miscount weekdays, so give them a dated calendar to pick from.
     const cal = nextDays(now, 14)

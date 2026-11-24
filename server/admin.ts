@@ -41,7 +41,7 @@ const json = (res: http.ServerResponse, status: number, body: unknown) => {
 }
 const fail = (status: number, message: string) => Object.assign(new Error(message), { status })
 
-async function readBody(req: http.IncomingMessage): Promise<any> {
+export async function readBody(req: http.IncomingMessage): Promise<any> {
   let s = ''
   for await (const chunk of req) {
     s += chunk
@@ -67,6 +67,8 @@ const str = (v: unknown, max: number, what: string): string => {
 // A start time from a business-local day (its midnight, as the dashboard got it) and minutes into it.
 function startAt(day: unknown, min: unknown): number {
   if (!Number.isInteger(day) || midnight(day as number) !== day) throw fail(400, 'Bad day')
+  // Today up to a year ahead: nothing in 1970 or the year 3000.
+  if ((day as number) < midnight(Date.now()) || (day as number) > Date.now() + 366 * 24 * 60 * MIN) throw fail(400, 'Pick a day from today to a year ahead')
   return new Date(day as number).setHours(0, int(min, 0, 24 * 60 - 1, 'time'), 0, 0)
 }
 
@@ -112,7 +114,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, url: U
   if (path === '/api/admin/tg' && post) {
     const userId = miniAppUser(String((await readBody(req)).initData ?? ''), process.env.TELEGRAM_BOT_TOKEN ?? '')
     if (!userId) return json(res, 401, { error: 'Telegram sign-in failed. Close and reopen Booked from the bot.' })
-    if (!db.biz[userId]) return json(res, 403, { error: 'This Telegram account has no Booked business yet. Send /start to the bot.' })
+    if (!db.biz[userId]) return json(res, 403, { error: 'This Telegram account has no Booked business yet. Send /start setup to the bot.' })
     const sid = crypto.randomUUID()
     db.sessions[sid] = { ownerId: userId, expires: Date.now() + SESSION_MS }
     save()
@@ -256,6 +258,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, url: U
     const a = mine(b.id)
     const start = startAt(b.day, b.min)
     const end = start + (a.end - a.start)
+    if (messages(a) && start <= now) throw fail(400, 'Pick a time that has not passed')
     if (!a.kind && (await clashes(start, end, a.id))) throw fail(409, 'That time overlaps another booking')
     const move = async () => {
       Object.assign(a, { start, end, made: Date.now(), proposed: undefined }) // the move answers any pending ask-to-move

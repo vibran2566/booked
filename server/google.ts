@@ -22,7 +22,7 @@ const redirectUri = () => process.env.GOOGLE_REDIRECT_URI ?? client!.redirect_ur
 
 export function authUrl(ownerId: number): string {
   const state = crypto.randomUUID()
-  db.oauth[state] = ownerId
+  db.oauth[state] = { ownerId, expires: Date.now() + 60 * 60_000 }
   save()
   const q = new URLSearchParams({
     client_id: client!.client_id,
@@ -48,7 +48,8 @@ async function token(body: Record<string, string>) {
 
 // Returns the business owner the sign-in belonged to.
 export async function finishAuth(code: string, state: string): Promise<number> {
-  const ownerId = db.oauth[state]
+  const s = Object.hasOwn(db.oauth, state) ? db.oauth[state] : undefined
+  const ownerId = s && s.expires > Date.now() && db.biz[s.ownerId] ? s.ownerId : undefined
   if (!ownerId) throw new Error('Unknown or expired sign-in link. Send /start to the bot for a new one.')
   delete db.oauth[state]
   const t = await token({ code, grant_type: 'authorization_code', redirect_uri: redirectUri() })

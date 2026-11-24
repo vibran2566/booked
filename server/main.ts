@@ -1,16 +1,18 @@
 import http from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { extname, normalize } from 'node:path'
-import { db, save, bizFor, id, type Biz, type Req, type Appt } from './store.ts'
+import { db, save, prune, bizFor, id, type Biz, type Req, type Appt } from './store.ts'
 import { askedTime, label, midnight, pickSlots, spoken as spokenAt, type Asked, type Interval, type When } from './time.ts'
 import { scheduleDays, moveSlots, walkInSlot, moveText, cancelText } from './schedule.ts'
 import { aiName } from './ai.ts'
 import { planRequest, card, cardText, cardName } from './plan.ts'
 import { authUrl, finishAuth, googleReady, googleBusy, googleInsert, googleMove, googleDelete } from './google.ts'
-import { admin, base, loginLink } from './admin.ts'
+import { admin, base, loginLink, readBody } from './admin.ts'
+import { limiter, newCode, offered } from './limits.ts'
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN
 if (!TOKEN) throw new Error('Set TELEGRAM_BOT_TOKEN in .env')
+const TG_API = process.env.TELEGRAM_API ?? 'https://api.telegram.org' // tests point this at a fake Telegram
 const PORT = Number(process.env.PORT ?? 8787)
 // Demo mode (npm run demo): sample data, no Telegram polling, replies are logged instead of sent.
 const DEMO = process.env.DEMO === '1'
@@ -19,13 +21,19 @@ const DAY = 24 * 60 * MIN
 
 // ---------- Telegram ----------
 
-async function tg(method: string, params: object = {}): Promise<any> {
-  const r = await fetch(`https://api.telegram.org/bot${TOKEN}/${method}`, {
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+
+async function tg(method: string, params: object = {}, retried = false): Promise<any> {
+  const r = await fetch(`${TG_API}/bot${TOKEN}/${method}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
+    signal: AbortSignal.timeout(method === 'getUpdates' ? 40_000 : 15_000), // getUpdates holds the line up to 30 s
   })
   const j = await r.json()
+  // Flood control: wait as long as Telegram asks, then try once more.
+  const wait = j.parameters?.retry_after
+  if (r.status === 429 && wait <= 60 && !retried) return sleep(wait * 1000).then(() => tg(method, params, true))
   if (!j.ok) throw new Error(`Telegram ${method}: ${j.description}`)
   return j.result
 }
@@ -76,21 +84,27 @@ const upcoming = (ownerId: number, chatId: number) =>
 
 // ---------- Incoming customer messages ----------
 
+// Past 10 messages in 10 minutes a chat is read by the rule parser, not OpenAI.
+const aiAllowed = limiter(10, 10 * MIN)
+
 async function onCustomer(biz: Biz, chatId: number, via: Req['via'], name: string, text: string) {
   // A follow-up updates the customer's unanswered request in place, so its id
   // (and a card already open on the glasses) stays valid.
   const prev = db.reqs.find(r => r.ownerId === biz.ownerId && r.chatId === chatId && r.status === 'new')
+  // Telegram sends an update again if the server stopped before confirming it: don't add it twice.
+  if (prev?.text.split(' / ').at(-1) === text) return
   const appt = upcoming(biz.ownerId, chatId)
   const plan = await planRequest({
-    text, prevText: prev?.text, now: Date.now(), booking: appt,
+    text, prevText: prev?.text, now: Date.now(), booking: appt, ai: aiAllowed(`${biz.ownerId}:${chatId}`),
     slotsFor: (when, moving, full) => slotsFor(biz, when, moving ? appt : undefined, full),
   })
-  if (!plan) return console.log(`[${biz.name}] ${name}: "${text}" -> ack, not shown`)
+  // Customer texts stay out of the log: only what Booked made of them.
+  if (!plan) return console.log(`[${biz.name}] message (${text.length} chars) -> ack, not shown`)
   const { full, intent, slots, already, gist, asked, proposal } = plan
   if (prev) Object.assign(prev, { text: full, at: Date.now(), intent, slots, already, gist, asked, proposal })
   else db.reqs.push({ id: id(), ownerId: biz.ownerId, chatId, via, name, text: full, at: Date.now(), intent, slots, already, gist, asked, proposal, status: 'new' })
   save()
-  console.log(`[${biz.name}] ${name}: "${full}" -> ${intent}, ${slots.length} slots`)
+  console.log(`[${biz.name}] message (${text.length} chars) -> ${intent}, ${slots.length} slots`)
 }
 
 async function bizForConnection(connId: string): Promise<Biz | undefined> {
@@ -113,12 +127,33 @@ function setupText(biz: Biz): string {
     '',
     `1. Telegram Business: ${biz.connId ? 'connected ✓' : `Settings → Telegram Business → Chatbots → add @${botName}`}`,
     `2. Calendar: ${biz.google ? 'Google Calendar connected ✓' : googleReady ? `Booked keeps your calendar. To use Google Calendar instead, open:\n${authUrl(biz.ownerId)}` : 'Booked keeps your calendar.'}`,
-    '3. Glasses: open Booked on your G2 and send me the 4-digit code it shows.',
+    '3. Glasses: open Booked on your G2 and send me the 6-digit code it shows.',
     '',
     `Hours: ${biz.hours.byDay ? 'set per day' : `${days} ${t(biz.hours.open)}–${t(biz.hours.close)}`}, ${biz.slotMin}-min appointments.`,
     'Dashboard (hours, schedule, blocked time): send /admin for a sign-in link.',
     `No Telegram Business? Customers can book through: https://t.me/${botName}?start=b${biz.ownerId}`,
   ].join('\n')
+}
+
+const CODE = /^\d{6}$/ // glasses pairing code
+const pairTries = limiter(5, 10 * MIN) // per Telegram user: guessing a code takes ~180,000 tries per waiting code
+
+// /delete yes: everything Booked keeps about one owner.
+function forget(ownerId: number) {
+  for (const p of pending.values()) if (p.ownerId === ownerId) undo(ownerId, p.id)
+  notices.delete(ownerId)
+  delete db.biz[ownerId]
+  db.reqs = db.reqs.filter(r => r.ownerId !== ownerId)
+  db.appts = db.appts.filter(a => a.ownerId !== ownerId)
+  const drop = <T,>(rec: Record<string, T>, owns: (v: T) => boolean) => {
+    for (const [k, v] of Object.entries(rec)) if (owns(v)) delete rec[k]
+  }
+  drop(db.devices, v => v === ownerId)
+  drop(db.customers, v => v === ownerId)
+  drop(db.sessions, v => v.ownerId === ownerId)
+  drop(db.oauth, v => v.ownerId === ownerId)
+  drop(db.pairs, v => v.ownerId === ownerId)
+  save()
 }
 
 async function onBotMessage(m: any) {
@@ -134,7 +169,16 @@ async function onBotMessage(m: any) {
     return reply(`Hi! You're booking with ${biz.name}. Tell me when you'd like to come in, e.g. "Thursday after 5".`)
   }
 
-  if (/^\d{4}$/.test(text)) {
+  if (text === '/privacy') return reply(`How Booked handles your data: ${base()}/privacy`)
+
+  const shop = db.biz[db.customers[m.chat.id]]
+  const owner = db.biz[m.from.id]
+  // A customer's "143000" is a message, not a pairing code (an owner testing their own link can still pair).
+  if (shop && !text.startsWith('/') && !(owner && CODE.test(text))) return onCustomer(shop, m.chat.id, 'bot', m.from.first_name, text)
+  if (shop && !owner && text !== '/start setup') return // customers' commands never reach the owner side
+
+  if (CODE.test(text)) {
+    if (!pairTries(String(m.from.id))) return reply('Too many tries. Wait 10 minutes, then send the code your glasses show.')
     const pair = Object.values(db.pairs).find(p => p.code === text && !p.ownerId && p.expires > Date.now())
     if (!pair) return reply("That code didn't match. Check the code on your glasses and try again.")
     bizFor(m.from.id, m.from.first_name)
@@ -145,11 +189,26 @@ async function onBotMessage(m: any) {
     return reply('Glasses linked ✓')
   }
 
-  const owner = db.customers[m.chat.id]
-  if (owner && db.biz[owner] && !text.startsWith('/')) return onCustomer(db.biz[owner], m.chat.id, 'bot', m.from.first_name, text)
-
-  const biz = bizFor(m.from.id, m.from.first_name)
+  // Only a business connection, a glasses code or an explicit /start setup makes someone an owner.
+  if (!owner && text !== '/start setup') {
+    return reply("Booked helps small businesses answer bookings from their glasses. If you're a customer, message the business directly.\n\nSetting up Booked for your business? Send /start setup")
+  }
+  const biz = owner ?? bizFor(m.from.id, m.from.first_name)
   save()
+  if (text === '/delete') {
+    return reply('This deletes your Booked business: settings, requests, appointments, linked glasses and dashboard sign-ins. It cannot be undone. Send /delete yes to confirm.')
+  }
+  if (text === '/delete yes') {
+    forget(biz.ownerId)
+    if (miniApp()) await tg('setChatMenuButton', { chat_id: biz.ownerId, menu_button: { type: 'default' } }).catch(() => {})
+    return reply('Deleted. Booked no longer keeps anything about your business. If Booked is still added under Settings → Telegram Business → Chatbots, remove it there too, or new customer messages will set it up again.')
+  }
+  if (text === '/unlink') {
+    const tokens = Object.keys(db.devices).filter(t => db.devices[t] === biz.ownerId)
+    for (const t of tokens) delete db.devices[t]
+    save()
+    return reply(tokens.length ? `Unlinked ${tokens.length} glasses. To link again, send me the code your glasses show.` : 'No glasses are linked.')
+  }
   await ownerMenu(biz.ownerId)
   // "/start admin" is what the landing page's "Sign in with Telegram" button sends.
   if (text === '/admin' || text === '/start admin') {
@@ -204,14 +263,25 @@ async function poll() {
         timeout: 30,
         allowed_updates: ['message', 'business_connection', 'business_message'],
       })
+      // Chats are handled side by side, so one slow AI read doesn't hold up the others;
+      // each chat's own updates stay in order.
+      // shortcut: the next batch still waits for the slowest chat (an AI read is capped at 8 s); use per-chat queues if that shows.
+      const chats = new Map<number, any[]>()
       for (const u of updates) {
-        db.offset = u.update_id + 1
+        const chat = (u.business_message ?? u.message)?.chat.id ?? 0
+        chats.set(chat, [...(chats.get(chat) ?? []), u])
+      }
+      await Promise.all([...chats.values()].map(async us => {
+        for (const u of us) await onUpdate(u).catch(e => console.error('Update failed:', e.message))
+      }))
+      // Confirmed only once handled: after a crash Telegram sends them again, and the handlers tolerate a re-run.
+      if (updates.length) {
+        db.offset = updates.at(-1).update_id + 1
         save()
-        await onUpdate(u).catch(e => console.error('Update failed:', e.message))
       }
     } catch (e) {
       console.error('Polling error:', (e as Error).message)
-      await new Promise(r => setTimeout(r, 5000))
+      await sleep(5000)
     }
   }
 }
@@ -267,7 +337,7 @@ function describe(ownerId: number, reqId: string, option: string): string | unde
   if (option === 'cancel') return `Cancelling ${name}`
   if (option === 'confirm') return `Confirming ${name}`
   const start = Number(option.startsWith('slot:') && option.slice(5))
-  if (start) return `${req.intent === 'move' ? 'Moving' : 'Booking'} ${name} ${label(start, Date.now())}`
+  if (offered(req, start, Date.now())) return `${req.intent === 'move' ? 'Moving' : 'Booking'} ${name} ${label(start, Date.now())}`
 }
 
 function state(ownerId: number) {
@@ -302,10 +372,29 @@ function state(ownerId: number) {
 async function act(ownerId: number, reqId: string, option: string): Promise<string> {
   const req = db.reqs.find(r => r.id === reqId && r.ownerId === ownerId)
   if (!req || req.status !== 'new') return 'Already handled'
+  // Claimed before the first await, so a second run for this request stops above.
+  req.status = 'done'
+  try {
+    return await answer(req, option)
+  } catch (e) {
+    req.status = 'new' // nothing went out: the request is back on the glasses
+    save()
+    throw e
+  }
+}
+
+// Carries out one card option. Returns the toast; paths that leave the request open reopen it.
+async function answer(req: Req, option: string): Promise<string> {
+  const ownerId = req.ownerId
   const biz = db.biz[ownerId]
   const appt = upcoming(ownerId, req.chatId)
   const finish = (toast: string) => {
     req.status = 'done'
+    save()
+    return toast
+  }
+  const reopen = (toast: string) => {
+    req.status = 'new'
     save()
     return toast
   }
@@ -325,8 +414,8 @@ async function act(ownerId: number, reqId: string, option: string): Promise<stri
     return finish('Sent: busy')
   }
 
-  // Every branch messages the customer first and only then changes the calendar,
-  // so a refused message never leaves a booking the customer doesn't know about.
+  // Cancel messages the customer first and only then changes the calendar, so a
+  // refused message never leaves a change the customer doesn't know about.
   if (option === 'cancel' && appt) {
     await send(biz, req.chatId, req.via, `Cancelled your appointment ${spoken(appt.start)}. Message me anytime to rebook.`)
     appt.status = 'cancelled'
@@ -336,30 +425,38 @@ async function act(ownerId: number, reqId: string, option: string): Promise<stri
   }
 
   const start = Number(option.startsWith('slot:') && option.slice(5))
-  if (!start) return 'Unknown option'
+  if (!offered(req, start, Date.now())) return reopen("That time isn't offered")
   const end = start + biz.slotMin * MIN
   const moving = req.intent === 'move' && appt ? appt : undefined
-  const clash = (await busyTimes(biz, start, end, moving?.id)).some(b => b.start < end && b.end > start)
-  if (clash) {
+  const overlaps = (busy: Interval[]) => busy.some(b => b.start < end && b.end > start)
+  // Booked's own calendar is checked again after the Google lookup, so a booking made meanwhile counts.
+  if (overlaps(await busyTimes(biz, start, end, moving?.id)) || overlaps(booked(ownerId).filter(a => a !== moving))) {
     Object.assign(req, await slotsFor(biz, { days: [new Date(start).setHours(0, 0, 0, 0)] }, moving, req.text), { proposal: undefined })
-    save()
-    return 'Slot just got taken. Pick another'
+    return reopen('Slot just got taken. Pick another')
   }
 
+  // Booking and moving change Booked's calendar before the message, with no await
+  // in between, so nothing can take the slot while Telegram answers; a refused
+  // message rolls the change back. Google Calendar is only told once it went out.
   const summary = `${req.name} (Booked)`
   if (moving) {
-    await send(biz, req.chatId, req.via, `Moved you to ${spoken(start)} ✓`)
-    moving.start = start
-    moving.end = end
-    moving.made = Date.now()
-    moving.proposed = undefined
+    const was = { start: moving.start, end: moving.end, made: moving.made, proposed: moving.proposed }
+    Object.assign(moving, { start, end, made: Date.now(), proposed: undefined })
+    save()
+    await send(biz, req.chatId, req.via, `Moved you to ${spoken(start)} ✓`).catch(e => {
+      Object.assign(moving, was)
+      throw e
+    })
     if (moving.gid && biz.google) await googleMove(biz, moving.gid, summary, start, end).catch(e => console.warn('Google move failed:', e.message))
     return finish(`Moved ${req.name} to ${label(start, Date.now())}`)
   }
-  await send(biz, req.chatId, req.via, `Booked you ${spoken(start)} ✓ See you then!`)
   const a: Appt = { id: id(), ownerId, chatId: req.chatId, via: req.via, name: req.name, start, end, made: Date.now(), status: 'booked' }
   db.appts.push(a)
   save()
+  await send(biz, req.chatId, req.via, `Booked you ${spoken(start)} ✓ See you then!`).catch(e => {
+    db.appts.splice(db.appts.indexOf(a), 1)
+    throw e
+  })
   if (biz.google) a.gid = await googleInsert(biz, summary, start, end).catch(e => (console.warn('Google insert failed:', e.message), undefined))
   return finish(`Booked ${req.name} ${label(start, Date.now())}`)
 }
@@ -420,7 +517,9 @@ async function apptAction(ownerId: number, action: string, b: any) {
   if (action === 'propose') {
     const start = Number(b.start)
     if (!(start > now)) return { toast: 'Pick a time' }
-    if (await clashes(biz, start, start + biz.slotMin * MIN, a.id)) return { toast: 'Slot just got taken' }
+    // Only a time the move screen offers (free, in hours), worked out again here.
+    const day = midnight(a.start)
+    if (!moveSlots(a, await busyTimes(biz, day, day + 8 * DAY, a.id), biz.hours, biz.slotMin, now).includes(start)) return { toast: 'Slot just got taken' }
     return {
       pending: hold(ownerId, `Asking ${name} to move to ${label(start, now)}`, undefined, async () => {
         if (a.status !== 'booked') return 'Already cancelled'
@@ -455,11 +554,10 @@ async function walkIn(ownerId: number) {
   }
 }
 
+// Undefined when too many codes are waiting (anyone can ask for one).
 function newPair() {
-  const active = new Set(Object.values(db.pairs).filter(p => p.expires > Date.now()).map(p => p.code))
-  let code: string
-  do code = String(1000 + Math.floor(Math.random() * 9000))
-  while (active.has(code))
+  const code = newCode(db.pairs, Date.now())
+  if (!code) return undefined
   const pairId = crypto.randomUUID()
   db.pairs[pairId] = { code, expires: Date.now() + 10 * MIN }
   save()
@@ -470,13 +568,14 @@ const json = (res: http.ServerResponse, status: number, body: unknown) => {
   res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body))
 }
 
-async function readBody(req: http.IncomingMessage): Promise<any> {
-  let s = ''
-  for await (const chunk of req) {
-    s += chunk
-    if (s.length > 10_000) throw new Error('Body too large')
-  }
-  return s ? JSON.parse(s) : {}
+const pairLimit = limiter(10, 10 * MIN) // new pairing codes per client address
+
+// Behind a local reverse proxy (Tailscale Funnel) every request comes from loopback,
+// and the proxy appends the real address to X-Forwarded-For.
+function clientIp(req: http.IncomingMessage): string {
+  const ip = req.socket.remoteAddress ?? ''
+  const fwd = req.headers['x-forwarded-for']
+  return /^(::1|127\.|::ffff:127\.)/.test(ip) && typeof fwd === 'string' ? fwd.split(',').at(-1)!.trim() : ip
 }
 
 // Serves the built glasses app (npm run build -> dist/), so phone and simulator need only this server.
@@ -500,15 +599,31 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://x')
   try {
     if (url.pathname === '/oauth/callback') {
-      const ownerId = await finishAuth(url.searchParams.get('code') ?? '', url.searchParams.get('state') ?? '')
+      let ownerId: number
+      try {
+        ownerId = await finishAuth(url.searchParams.get('code') ?? '', url.searchParams.get('state') ?? '')
+      } catch (e) {
+        return res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' }).end((e as Error).message)
+      }
       await tg('sendMessage', { chat_id: ownerId, text: 'Google Calendar connected ✓ New bookings will show up there.' })
       return res.writeHead(200, { 'Content-Type': 'text/html' }).end('<h2>Google Calendar connected ✓</h2><p>You can close this tab.</p>')
     }
     if (url.pathname === '/api/bot') return json(res, 200, { bot: botName }) // public: the sign-in button needs it
-    if (url.pathname === '/api/pair' && req.method === 'POST') return json(res, 200, newPair())
+    if (url.pathname === '/api/pair' && req.method === 'POST') {
+      const p = pairLimit(clientIp(req)) && newPair()
+      if (p) return json(res, 200, p)
+      res.setHeader('Retry-After', '60')
+      return json(res, 429, { error: 'Too many pairing codes right now. Try again in a minute.' })
+    }
     if (url.pathname === '/api/pair') {
-      const p = db.pairs[url.searchParams.get('id') ?? '']
-      return json(res, p ? 200 : 404, { token: p?.token ?? null })
+      // 404/410: no such code or it expired; the glasses then ask for a new one.
+      const pairId = url.searchParams.get('id') ?? ''
+      const p = Object.hasOwn(db.pairs, pairId) ? db.pairs[pairId] : undefined
+      if (!p) return json(res, 404, { token: null })
+      if (!p.token) return json(res, p.expires > Date.now() ? 200 : 410, { token: null })
+      delete db.pairs[pairId] // the device token is handed out once
+      save()
+      return json(res, 200, { token: p.token })
     }
 
     if (url.pathname === '/admin' || url.pathname.startsWith('/api/admin/')) return admin(req, res, url, { busyTimes, send, hold, undo, notices })
@@ -521,9 +636,11 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/act' && req.method === 'POST') {
       const b = await readBody(req)
       const [reqId, option] = [String(b.id), String(b.option)]
+      // A second tap (or request) while one action for this card is held would answer the customer twice.
+      if ([...pending.values()].some(p => p.ownerId === ownerId && p.reqId === reqId)) return json(res, 200, { toast: 'Already sending' })
       if (option === 'skip') return json(res, 200, { toast: await act(ownerId, reqId, option) }) // sends nothing
       const what = describe(ownerId, reqId, option)
-      if (!what) return json(res, 200, { toast: 'Already handled' })
+      if (!what) return json(res, 200, { toast: db.reqs.some(r => r.id === reqId && r.ownerId === ownerId && r.status === 'new') ? "That time isn't offered" : 'Already handled' })
       return json(res, 200, { pending: hold(ownerId, what, reqId, () => act(ownerId, reqId, option)) })
     }
     if (url.pathname === '/api/late' && req.method === 'POST') {
@@ -543,11 +660,15 @@ const server = http.createServer(async (req, res) => {
     }
     json(res, 404, { error: 'Not found' })
   } catch (e) {
-    console.error(req.url, e)
-    json(res, 500, { error: (e as Error).message })
+    // 400/413 from readBody say what was wrong; anything else stays in the server log.
+    const status = (e as { status?: number }).status ?? 500
+    if (status === 500) console.error(req.url, e)
+    json(res, status, { error: status === 500 ? 'Server error' : (e as Error).message })
   }
 })
 
+prune()
+setInterval(prune, DAY)
 server.listen(PORT, () => console.log(`Booked server on :${PORT} as @${botName}${DEMO ? ' (DEMO data)' : ''} (AI: ${aiName}, Google: ${googleReady ? 'ready' : 'off'})`))
 if (!DEMO) {
   // Existing owners get the Booked menu button without having to message the bot first.
