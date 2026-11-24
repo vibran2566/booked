@@ -196,11 +196,14 @@ export function guessIntent(text: string): Intent {
   return 'other'
 }
 
+// Six or more days out the weekday alone could mean this week or next, so the date is added.
+const far = (t: number, now: number) => Math.round((midnight(t) - midnight(now)) / DAY) >= 6
+
 export function label(t: number, now: number): string {
   const d = new Date(t)
   const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
   const days = Math.round((midnight(t) - midnight(now)) / DAY)
-  const day = days === 0 ? 'Today' : days === 1 ? 'Tmrw' : d.toLocaleDateString('en-US', { weekday: 'short' })
+  const day = days === 0 ? 'Today' : days === 1 ? 'Tmrw' : d.toLocaleDateString('en-US', far(t, now) ? { weekday: 'short', month: 'short', day: 'numeric' } : { weekday: 'short' }).replace(',', '')
   return `${day} ${time}`
 }
 
@@ -213,9 +216,9 @@ export function pickSlots(o: Omit<SlotQuery, 'limit' | 'after'> & { moving?: Int
     .slice(0, 3)
 }
 
-// "tomorrow at 5:45 PM" / "Thursday at 5:45 PM", for messages to customers.
+// "tomorrow at 5:45 PM" / "Thursday at 5:45 PM" / "Friday, December 4 at 9:00 AM", for messages to customers.
 export function spoken(t: number, now: number): string {
   const days = Math.round((midnight(t) - midnight(now)) / DAY)
-  const day = days === 0 ? 'today' : days === 1 ? 'tomorrow' : new Date(t).toLocaleDateString('en-US', { weekday: 'long' })
+  const day = days === 0 ? 'today' : days === 1 ? 'tomorrow' : new Date(t).toLocaleDateString('en-US', far(t, now) ? { weekday: 'long', month: 'long', day: 'numeric' } : { weekday: 'long' })
   return `${day} at ${new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`
 }

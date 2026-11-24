@@ -27,8 +27,9 @@ const appts = [
   appt('Dan', 101, T - 20 * MIN), // in the chair now
   appt('Maria', 102, T + 30 * MIN),
   appt('Alex', 103, T + 90 * MIN), // 15-min gap before: too short for a slot
-  appt('Sam', 104, T + 180 * MIN), // 45-min gap before: exactly one slot
+  appt('Sam', 104, T + 180 * MIN, 45, { proposed: { start: T + 135 * MIN, at: now - 10 * MIN } }), // asked to take the one free slot before; walk-ins skip it
   block('Break', T + 225 * MIN, 30),
+  appt('Rosa', 0, T + 255 * MIN, 45, { via: 'bot' }), // added by hand in the dashboard: no chat
   appt('Chris', 105, tomorrowAt(10)),
   block('Lunch', tomorrowAt(13), 60),
   appt('Lee', 106, tomorrowAt(16), 45, { proposed: { start: tomorrowAt(15), at: now - 30 * MIN } }), // asked to move, no answer yet
@@ -52,6 +53,8 @@ const req = (name: string, chatId: number, text: string, minsAgo: number) => {
       : []
   return { id: `r${chatId}`, ownerId, chatId, via: 'business', name, text, at: now - minsAgo * MIN, intent, slots, status: 'new' }
 }
+// Answered messages: Telegram lets Booked write only to chats with a customer message in the last 24 h.
+const wrote = (chatId: number, hoursAgo: number) => ({ ...req('', chatId, 'thanks', hoursAgo * 60), id: `w${chatId}`, status: 'done' })
 
 const data = {
   biz: { [ownerId]: { ownerId, name: "Vibran's Barbershop", connId: 'demo', hours, slotMin: 45 } },
@@ -60,6 +63,7 @@ const data = {
     req('Maria', 102, 'running behind, can we move my appointment to later today?', 6),
     req('Chris', 105, "so sorry, can't make it tomorrow, need to cancel", 4),
     req('Priya', 202, 'how much is a beard trim?', 2),
+    ...[101, 103, 104, 106, 109, 110, 111, 112, 113, 114].map(c => wrote(c, 3)), // Nina (107) and Ben (115) wrote days ago
   ],
   appts,
   devices: { demo: ownerId },

@@ -16,13 +16,18 @@ const API = new URLSearchParams(location.search).get('api') ?? import.meta.env.V
 
 type Option = { id: string; label: string }
 type Request = { id: string; name: string; text: string; intent: string; options: Option[]; note?: string }
+// Whether Booked can message a customer: none = no Telegram chat (added by hand),
+// old = no message from them in 24 h, so Telegram won't let Booked write.
+type Reach = 'ok' | 'none' | 'old'
 // One appointment or blocked time in the schedule; late: it's in the chair or next.
-type Appt = { id: string; name: string; when: string; row: string; block: boolean; late: boolean }
+type Appt = { id: string; name: string; when: string; row: string; block: boolean; late: boolean; reach: Reach }
 type State = {
   name: string
   now?: { name: string; until: string }
   next?: { name: string; at: string }
   left: number // customers still to come today
+  late: { id: string; name: string; reach: Reach } | null // exactly who "Running late" tells
+  lateAll: number // customers "tell everyone left today" covers
   requests: Request[]
   days: { label: string; appts: Appt[] }[] // the next 7 days
   walkIn?: string // the slot a walk-in would take today
@@ -77,13 +82,24 @@ let skew = 0 // server clock minus ours, for the undo countdown
 let open: Request | null = null
 let day = 0 // the schedule day open
 let dayAppts: Appt[] = [] // as shown when the day opened; later polls don't redraw it
-let appt: Appt | null = null // the appointment open in the schedule (or the late screen's target)
+let appt: Appt | null = null // the appointment open in the schedule
+let lateTo = '' // the appointment id the late screen tells, or 'all' for everyone left today
 let rows: Option[] = [] // the list rows on screen; clicks arrive as a row index
 let statusShown = ''
 let toast = ''
 let toastUntil = 0
 let lastNotice = -1
 let busy = false
+let fails = 0 // polls in a row that failed
+
+const noText = (r: Reach, name: string) => (r === 'none' ? `${name} has no Telegram chat (added by you)` : `Can't text ${name} from Booked (no message in 24 h)`)
+
+// Plain words for a failed call to the server.
+function plain(err: unknown, what = 'sent'): string {
+  if ((err as Error).message === 'unlinked') return 'Glasses unlinked, pair again'
+  if (err instanceof TypeError) return `No connection, not ${what}` // fetch's network failure
+  return `Not ${what}, try again`
+}
 
 async function show(next: Screen, page: { textObject?: TextContainerProperty[]; listObject?: ListContainerProperty[] }) {
   const containerTotalNum = (page.textObject?.length ?? 0) + (page.listObject?.length ?? 0)
@@ -99,6 +115,7 @@ function flash(message: string) {
 
 async function refresh() {
   state = await api<State>('/api/state')
+  fails = 0
   skew = state.serverNow - Date.now()
   // A held action just went out (or failed): say so once. Results from before the
   // app opened (lastNotice still -1) are not news.
@@ -110,6 +127,10 @@ async function refresh() {
 // ---------- Home: one or two quiet lines; a tap brings up the buttons ----------
 
 function status(s: State): string {
+  return fails >= 2 ? `${line(s)} · offline` : line(s)
+}
+
+function line(s: State): string {
   if (s.pending) {
     const secs = Math.ceil((s.pending.sendAt - (Date.now() + skew)) / 1000)
     return secs > 0 ? `${s.pending.label} in ${secs}s` : `${s.pending.label}...`
@@ -120,10 +141,13 @@ function status(s: State): string {
   return s.next ? `Next: ${s.next.name} · ${s.next.at}${left}` : 'Nothing booked next'
 }
 
+// Undo is offered only while the countdown runs; at 0 the action is on its way.
+const undoable = (s: State) => !!s.pending && s.pending.sendAt > Date.now() + skew
+
 // The second line says what a tap does right now, and only when it matters.
 function homeText(s: State): string {
   const n = s.requests.length
-  const hint = s.pending ? 'Tap to undo' : n ? `> ${n} new request${n > 1 ? 's' : ''} · tap` : ''
+  const hint = undoable(s) ? 'Tap to undo' : n ? `> ${n} new request${n > 1 ? 's' : ''} · tap` : ''
   return hint ? `${status(s)}\n${hint}` : status(s)
 }
 
@@ -142,7 +166,8 @@ async function openMenu() {
   rows = [
     ...(n ? [{ id: 'requests', label: `> ${n} new request${n > 1 ? 's' : ''}` }] : []),
     { id: 'schedule', label: 'Schedule' },
-    ...(state.next || state.now ? [{ id: 'late', label: 'Running late' }] : []),
+    ...(state.late ? [{ id: 'late', label: state.late.reach === 'ok' ? `Running late · ${state.late.name}` : `Running late · text ${state.late.name} yourself` }] : []),
+    ...(state.lateAll > 1 ? [{ id: 'lateAll', label: 'Running late · everyone left today' }] : []),
   ]
   await show('menu', { textObject: [text(1, 'menu-status', 0, 40, status(state))], listObject: [list(2, 'menu', 40, rows.length, rows.map(o => o.label))] })
 }
@@ -167,11 +192,10 @@ async function openRequest(r: Request) {
 }
 
 const LATE = [5, 10, 15]
-// target: an appointment picked in the schedule; null: whoever is in the chair or next.
-async function openLate(target: Appt | null) {
-  appt = target
+// id: the appointment to tell (the server's pick, or one opened in the schedule), or 'all'.
+async function openLate(id: string, who: string) {
+  lateTo = id
   rows = LATE.map(m => ({ id: String(m), label: `${m} min late` }))
-  const who = target?.name ?? state?.now?.name ?? state?.next?.name ?? 'your next client'
   await show('late', {
     textObject: [text(1, 'late', 0, 40, `Tell ${who} you're running late:`)],
     listObject: [list(2, 'late-options', 40, rows.length, rows.map(o => o.label))],
@@ -194,7 +218,7 @@ async function openDay(i: number) {
   const d = state!.days[i]
   dayAppts = d.appts
   rows = d.appts.map(a => ({ id: a.id, label: a.row }))
-  if (i === 0 && state!.walkIn) rows.unshift({ id: 'walkin', label: `+ Walk-in at ${state!.walkIn}` })
+  if (i === 0 && state!.walkIn) rows.push({ id: 'walkin', label: `+ Walk-in at ${state!.walkIn}` })
   if (!rows.length) rows = [{ id: 'back', label: 'Nothing booked' }]
   await show('day', {
     textObject: [text(1, 'title', 0, 40, d.label)],
@@ -204,12 +228,17 @@ async function openDay(i: number) {
 
 async function openAppt(a: Appt) {
   appt = a
+  // Said up front when Booked can't message them, instead of failing after the 5 s hold.
+  const note = !a.block && a.reach !== 'ok' ? noText(a.reach, a.name) : ''
   rows = a.block
     ? [{ id: 'cancel', label: 'Remove from schedule' }]
-    : [{ id: 'move', label: 'Ask to move' }, { id: 'cancel', label: 'Cancel' }, ...(a.late ? [{ id: 'late', label: 'Running late' }] : [])]
+    : note
+      ? [{ id: 'cancel', label: a.reach === 'none' ? 'Cancel (no message)' : 'Cancel (text them yourself)' }]
+      : [{ id: 'move', label: 'Ask to move' }, { id: 'cancel', label: 'Cancel' }, ...(a.late ? [{ id: 'late', label: 'Running late' }] : [])]
+  const head = note ? 74 : 40
   await show('appt', {
-    textObject: [text(1, 'title', 0, 40, `${a.name} · ${a.when}`)],
-    listObject: [list(2, 'appt', 40, rows.length, rows.map(o => o.label))],
+    textObject: [text(1, 'title', 0, head, note ? `${a.name} · ${a.when}\n${note}` : `${a.name} · ${a.when}`)],
+    listObject: [list(2, 'appt', head, rows.length, rows.map(o => o.label))],
   })
 }
 
@@ -274,12 +303,12 @@ async function onEvent(e: EvenHubEvent) {
   if (screen === 'home' && types.includes(OsEventTypeList.CLICK_EVENT)) {
     busy = true
     try {
-      if (state?.pending) {
-        flash((await api<{ toast: string }>('/api/undo', { id: state.pending.id })).toast)
+      if (state && undoable(state)) {
+        flash((await api<{ toast: string }>('/api/undo', { id: state.pending!.id })).toast)
         await refresh()
       } else return void (await openMenu())
     } catch (err) {
-      flash(`Couldn't undo: ${(err as Error).message}`)
+      flash(plain(err, 'undone'))
     } finally {
       busy = false
     }
@@ -295,14 +324,19 @@ async function onEvent(e: EvenHubEvent) {
     if (screen === 'menu') {
       if (opt.id === 'requests' && state?.requests[0]) return void (await openRequest(state.requests[0]))
       if (opt.id === 'schedule') return void (await openDays())
-      if (opt.id === 'late') return void (await openLate(null))
+      appt = null // the late screen's double-tap goes back home, not to an appointment
+      const late = state?.late
+      if (opt.id === 'late' && late?.reach === 'ok') return void (await openLate(late.id, late.name))
+      if (opt.id === 'late' && late) flash(noText(late.reach, late.name))
+      if (opt.id === 'lateAll') return void (await openLate('all', `everyone left today (${state?.lateAll})`))
     } else if (screen === 'request' && open) {
       // Held for 5 s on the server; home shows the countdown, and a tap undoes it.
       const r = await api<{ toast?: string }>('/api/act', { id: open.id, option: opt.id })
       open = null
       if (r.toast) flash(r.toast)
     } else if (screen === 'late') {
-      const r = await api<{ toast?: string }>(appt ? '/api/appt/late' : '/api/late', { id: appt?.id, minutes: Number(opt.id) })
+      const minutes = Number(opt.id)
+      const r = await api<{ toast?: string }>(lateTo === 'all' ? '/api/late' : '/api/appt/late', lateTo === 'all' ? { all: true, minutes } : { id: lateTo, minutes })
       if (r.toast) flash(r.toast)
     } else if (screen === 'days') {
       return void (await openDay(Number(opt.id)))
@@ -314,7 +348,7 @@ async function onEvent(e: EvenHubEvent) {
       if (r.toast) flash(r.toast)
     } else if ((screen === 'appt' || screen === 'move') && appt) {
       if (opt.id === 'move') return void (await openMove(appt))
-      if (opt.id === 'late') return void (await openLate(appt))
+      if (opt.id === 'late') return void (await openLate(appt.id, appt.name))
       if (opt.id === 'back') return void (await openAppt(appt))
       // Cancel, or a time picked on the move screen: held 5 s like everything else.
       const r =
@@ -326,7 +360,7 @@ async function onEvent(e: EvenHubEvent) {
     await refresh()
   } catch (err) {
     open = null
-    flash(`Couldn't send: ${(err as Error).message}`)
+    flash(plain(err))
   } finally {
     busy = false
   }
@@ -357,6 +391,7 @@ for (;;) {
     }
   } catch (err) {
     if ((err as Error).message === 'unlinked') token = ''
+    else if (++fails >= 2 && screen === 'home') await renderHome() // shows "· offline"
     else if (screen === null) await show('home', { textObject: [text(1, 'status', 0, 96, 'Booked: server unreachable, retrying...', 1)] })
   }
   await new Promise(r => setTimeout(r, 3000))
