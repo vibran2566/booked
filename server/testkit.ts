@@ -54,10 +54,11 @@ export async function fakeTelegram() {
 }
 
 // OpenAI's transcription endpoint: answers `text` and keeps each uploaded file.
-// Anything else (the message reader) gets a 404, so the server falls back to its rules.
+// Chat completions answer `chat` when set, else 404, so the server falls back to its rules.
 export async function fakeOpenAI(text = 'can I come thursday at 5:30') {
   const uploads: { name: string; bytes: Uint8Array; model: string }[] = []
   const server = http.createServer(async (req, res) => {
+    if (req.url === '/v1/chat/completions' && fake.chat) return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ choices: [{ message: { content: fake.chat } }] }))
     if (req.url !== '/v1/audio/transcriptions') return res.writeHead(404, { 'Content-Type': 'application/json' }).end('{"error":{"message":"not faked"}}')
     const form = await new Request('http://x', { method: 'POST', headers: req.headers as HeadersInit, body: req as any, duplex: 'half' } as RequestInit).formData()
     const file = form.get('file') as File
@@ -65,7 +66,7 @@ export async function fakeOpenAI(text = 'can I come thursday at 5:30') {
     res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ text: fake.text }))
   })
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
-  const fake = { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, uploads, text, close: () => server.close() }
+  const fake = { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, uploads, text, chat: '', close: () => server.close() }
   return fake
 }
 

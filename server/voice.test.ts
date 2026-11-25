@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs'
 import { wav, MAX_DICTATION } from './voice.ts'
 import { fakeTelegram, fakeOpenAI, boot, empty } from './testkit.ts'
 
+const MIN = 60_000
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 const NOTE = readFileSync('server/fixtures/voice.oga') // "Hi, can I come in on Thursday at five thirty for a fade?" (Windows TTS, Ogg Opus)
 
@@ -128,6 +129,50 @@ describe('voice server', () => {
     await waitFor(() => tg.sent.some(m => m.method === 'sendMessage'), 8000) // after the 5 s undo window
     assert.deepEqual(tg.sent.filter(m => m.method === 'sendMessage').map(m => [m.chat_id, m.text]), [[900, 'Sure, 25 dollars for a fade']])
     await waitFor(() => reqs()[0].status === 'done')
+  })
+
+  test('spoken commands: read into an existing glasses call, done only when the glasses make it', async () => {
+    const now = Date.now()
+    const slot = (h: number) => Math.ceil((now + h * 60 * MIN) / (15 * MIN)) * 15 * MIN
+    const appt = (id: string, chatId: number, name: string, start: number) => ({ id, ownerId: 5, chatId, via: 'business', name, start, end: start + 45 * MIN, status: 'booked' })
+    const s = await start({
+      ...empty(),
+      biz: { 5: owner },
+      devices: { dev: 5 },
+      appts: [appt('a1', 900, 'Dan', slot(1)), appt('a2', 901, 'Sam', slot(2)), appt('a3', 0, 'Rosa', slot(3))],
+      reqs: [
+        { id: 'r1', ownerId: 5, chatId: 902, via: 'business', name: 'Maria', text: 'thursday 5:30?', at: now, intent: 'book', slots: [slot(48)], status: 'new' },
+        // Dan and Sam wrote today, so Telegram lets Booked text them.
+        ...[900, 901].map(chatId => ({ id: `w${chatId}`, ownerId: 5, chatId, via: 'business', name: '', text: 'thanks', at: now, intent: 'ack', slots: [], status: 'done' })),
+      ],
+    })
+    const post = (path: string, body: object) => s.api(path, { method: 'POST', headers: { Authorization: 'Bearer dev' }, body: body instanceof Blob ? body : JSON.stringify(body) })
+    const say = async (c: object) => {
+      ai.chat = JSON.stringify({ action: 'none', who: null, everyone: false, minutes: null, date: null, time: null, shift_minutes: null, ...c })
+      return (await post('/api/voice?cmd=1', new Blob([new Uint8Array(32000)]))).json()
+    }
+    const sent = tg.sent.length
+    const day = (t: number) => new Date(t).toLocaleDateString('en-CA')
+    const hm = (t: number) => new Date(t).toTimeString().slice(0, 5)
+    try {
+      ai.text = 'whatever was said'
+      assert.equal((await say({})).say, `Didn't get a command. Try "I'm running 10 late"`)
+      assert.deepEqual(await say({ action: 'late', minutes: 10, everyone: true }), { text: 'whatever was said', say: "Tell everyone left today you're 10 min late", call: '/api/late', body: { all: true, minutes: 10 } })
+      assert.equal((await say({ action: 'cancel', who: 'rosa' })).call, '/api/appt/cancel') // no chat: cancel still works
+      assert.equal((await say({ action: 'late', who: 'Rosa' })).say, 'Rosa has no Telegram chat (added by you)')
+      assert.equal((await say({ action: 'cancel', who: 'Zed' })).say, 'No upcoming appointment for Zed')
+      assert.equal((await say({ action: 'book', who: 'maria', date: day(slot(48)), time: hm(slot(48)) })).body.option, `slot:${slot(48)}`)
+      assert.match((await say({ action: 'book', who: 'maria', date: day(slot(49)), time: hm(slot(49)) })).say, /isn't one of the times Booked offers Maria/)
+      assert.equal((await say({ action: 'move', shift_minutes: 60 })).say, `${(await import('./time.ts')).label(slot(2), now)} isn't free`) // Dan's next hour is Sam's
+
+      // "push my next one 15 minutes": an exact free time, not one of the move screen's three.
+      const push = await say({ action: 'move', shift_minutes: 15 })
+      assert.deepEqual([push.call, push.body], ['/api/appt/propose', { id: 'a1', start: slot(1) + 15 * MIN, any: true }])
+      assert.deepEqual(tg.sent.slice(sent).filter(m => m.method === 'sendMessage'), []) // nothing has happened yet
+      assert.ok((await (await post(push.call, push.body)).json()).pending)
+    } finally {
+      ai.chat = ''
+    }
   })
 
   test('live: the sample voice note through the real OpenAI', { skip: !(process.env.VOICE_LIVE && process.env.OPENAI_API_KEY) }, async () => {

@@ -174,6 +174,7 @@ async function openMenu() {
     { id: 'schedule', label: 'Schedule' },
     ...(state.late ? [{ id: 'late', label: state.late.reach === 'ok' ? `Running late · ${state.late.name}` : `Running late · text ${state.late.name} yourself` }] : []),
     ...(state.lateAll > 1 ? [{ id: 'lateAll', label: 'Running late · everyone left today' }] : []),
+    ...(state.voice ? [{ id: 'command', label: 'Speak a command' }] : []), // voice
   ]
   await show('menu', { textObject: [text(1, 'menu-status', 0, 40, status(state))], listObject: [list(2, 'menu', 40, rows.length, rows.map(o => o.label))] })
 }
@@ -183,7 +184,7 @@ async function openMenu() {
 // already booked / keep), then "Busy": at most 5 rows. The list is sized to fit
 // every row, so it never scrolls (scrolling is slow on the glasses).
 
-// voice: reply by voice (src/voice.ts); its screens show through here and return to the card or home.
+// voice: reply by voice and spoken commands (src/voice.ts); its screens show through here and return to the card or home.
 const VOICE_ROW = { id: 'voice', label: 'Reply by voice' }
 const voiceUi: VoiceUi = {
   bridge,
@@ -192,8 +193,8 @@ const voiceUi: VoiceUi = {
     show('voice', items
       ? { textObject: [text(1, 'voice', 0, 288 - items.length * ROW, head)], listObject: [list(2, 'voice-rows', 288 - items.length * ROW, items.length, items)] }
       : { textObject: [text(1, 'voice', 0, 96, head, 1)] }),
-  back: async () => {
-    const r = state?.requests.find(x => x.id === open?.id)
+  back: async reqId => {
+    const r = state?.requests.find(x => x.id === reqId)
     if (r) await openRequest(r)
     else await renderHome()
   },
@@ -319,8 +320,11 @@ async function onEvent(e: EvenHubEvent) {
   if (screen === 'voice') return void (await voiceEvent(e)) // voice: mic audio, taps and double-taps while replying by voice
   const types = [typeOf(e.sysEvent), typeOf(e.textEvent), typeOf(e.listEvent)]
   if (busy) return
-  // voice: press and hold on a card to talk, let go to finish.
-  if (screen === 'request' && open && state?.voice && types.includes(OsEventTypeList.LONG_PRESS_EVENT)) return void (await startVoice(voiceUi, open, true))
+  // voice: press and hold to talk, let go to finish: a reply on a card, a command on home or the menu.
+  if (state?.voice && types.includes(OsEventTypeList.LONG_PRESS_EVENT)) {
+    if (screen === 'request' && open) return void (await startVoice(voiceUi, open, true))
+    if (screen === 'home' || screen === 'menu') return void (await startVoice(voiceUi, null, true))
+  }
 
   if (types.includes(OsEventTypeList.DOUBLE_CLICK_EVENT)) {
     // Back one level; from home, exit.
@@ -357,6 +361,7 @@ async function onEvent(e: EvenHubEvent) {
     if (screen === 'menu') {
       if (opt.id === 'requests' && state?.requests[0]) return void (await openRequest(state.requests[0]))
       if (opt.id === 'schedule') return void (await openDays())
+      if (opt.id === 'command') return void (await startVoice(voiceUi, null)) // voice
       appt = null // the late screen's double-tap goes back home, not to an appointment
       const late = state?.late
       if (opt.id === 'late' && late?.reach === 'ok') return void (await openLate(late.id, late.name))

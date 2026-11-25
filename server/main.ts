@@ -5,7 +5,7 @@ import { db, save, prune, bizFor, id, type Biz, type Req, type Appt } from './st
 import { askedTime, label, midnight, pickSlots, type Asked, type Interval, type When } from './time.ts'
 import { scheduleDays, moveSlots, walkInSlot, moveText, cancelText, reach, reachNote, proposalBusy, lateList, lateText, lateResult, type Reach } from './schedule.ts'
 import { aiName } from './ai.ts'
-import { voiceReady, transcribe, tidy, wav, MAX_DICTATION, MAX_NOTE_S, MAX_NOTE_BYTES } from './voice.ts'
+import { voiceReady, transcribe, tidy, wav, command, MAX_DICTATION, MAX_NOTE_S, MAX_NOTE_BYTES, type Command } from './voice.ts'
 import { say } from './i18n.ts'
 import { planRequest, card, cardText, cardName } from './plan.ts'
 import { authUrl, finishAuth, googleReady, googleBusy, googleInsert, googleMove, googleDelete } from './google.ts'
@@ -617,9 +617,11 @@ async function apptAction(ownerId: number, action: string, b: any) {
   if (action === 'propose') {
     const start = Number(b.start)
     if (!(start > now)) return { toast: 'Pick a time' }
-    // Only a time the move screen offers (free, in hours), worked out again here.
+    // Only a time the move screen offers (free, in hours), worked out again here;
+    // any: a free time the owner named in a spoken command ("push my next one 15 minutes").
     const day = midnight(a.start)
-    if (!moveSlots(a, await busyTimes(biz, day, day + 8 * DAY, a.id), biz.hours, biz.slotMin, now).includes(start)) return { toast: 'Slot just got taken' }
+    const free = b.any ? !(await clashes(biz, start, start + (a.end - a.start), a.id)) : moveSlots(a, await busyTimes(biz, day, day + 8 * DAY, a.id), biz.hours, biz.slotMin, now).includes(start)
+    if (!free) return { toast: 'Slot just got taken' }
     return {
       pending: hold(ownerId, `Asking ${name} to move to ${label(start, now)}`, undefined, async () => {
         if (a.status !== 'booked') return 'Already cancelled'
@@ -652,6 +654,39 @@ async function walkIn(ownerId: number) {
       return `Walk-in blocked ${hm(start)}`
     }),
   }
+}
+
+// A spoken command as the line the glasses confirm and the existing glasses call that
+// does it on a tap, so it is checked again and held 5 s with undo like any button.
+// No call: Booked can't do it, and `say` tells why.
+async function commandPlan(ownerId: number, c: Command): Promise<{ say: string; call?: string; body?: object }> {
+  const biz = db.biz[ownerId]
+  const now = Date.now()
+  const mine = booked(ownerId).filter(a => !a.kind && a.end > now).sort((a, b) => a.start - b.start)
+  const isWho = (name: string) => !!c.who && cardName(name).toLowerCase().startsWith(c.who.toLowerCase().split(' ')[0])
+  const at = c.date && c.time ? new Date(`${c.date}T${c.time}`).getTime() : NaN
+  const minutes = Math.min(60, Math.max(1, c.minutes ?? 10))
+  if (c.action === 'walkin') return { say: 'Block the next free slot for a walk-in', call: '/api/walkin', body: {} }
+  if (c.action === 'late' && c.everyone) return { say: `Tell everyone left today you're ${minutes} min late`, call: '/api/late', body: { all: true, minutes } }
+  if (c.action === 'book') {
+    const r = db.reqs.find(r => r.ownerId === ownerId && r.status === 'new' && isWho(r.name))
+    if (!r) return { say: `No open request from ${c.who ?? 'them'}. Add the booking in the dashboard` }
+    if (!offered(r, at, now)) return { say: `${at ? label(at, now) : 'That time'} isn't one of the times Booked offers ${cardName(r.name)}` }
+    return { say: `Book ${cardName(r.name)} ${label(at, now)}`, call: '/api/act', body: { id: r.id, option: `slot:${at}` } }
+  }
+  // late: whoever "Running late" would tell; cancel and move: the next one to start.
+  const a = c.who ? mine.find(a => isWho(a.name)) : c.action === 'late' ? lateList(mine, now)[0] : mine.find(a => a.start > now)
+  if (c.action === 'none') return { say: "Didn't get a command. Try \"I'm running 10 late\"" }
+  if (!a) return { say: c.who ? `No upcoming appointment for ${c.who}` : 'No upcoming appointment' }
+  const name = cardName(a.name)
+  const cant = c.action !== 'cancel' && reachNote(reachOf(a), name) // cancel still works: the owner tells them
+  if (cant) return { say: cant }
+  if (c.action === 'late') return { say: `Tell ${name} you're ${minutes} min late`, call: '/api/appt/late', body: { id: a.id, minutes } }
+  if (c.action === 'cancel') return { say: `Cancel ${name} ${label(a.start, now)}`, call: '/api/appt/cancel', body: { id: a.id } }
+  const to = c.shift_minutes ? a.start + c.shift_minutes * MIN : at
+  if (!(to > now)) return { say: `Move ${name} to when?` }
+  if (await clashes(biz, to, to + (a.end - a.start), a.id)) return { say: `${label(to, now)} isn't free` }
+  return { say: `Ask ${name} to move to ${label(to, now)}`, call: '/api/appt/propose', body: { id: a.id, start: to, any: true } }
 }
 
 // Undefined when too many codes are waiting (anyone can ask for one).
@@ -763,6 +798,8 @@ const server = http.createServer(async (req, res) => {
       const audio = Buffer.concat(parts)
       if (audio.length < 8000) return json(res, 400, { error: 'No audio' }) // under 0.25 s
       const said = await transcribe(audio.subarray(0, 4).toString() === 'RIFF' ? audio : wav(audio), 'dictation.wav')
+      // ?cmd: a spoken command, answered with what it would do; nothing happens until the glasses make the call.
+      if (url.searchParams.has('cmd')) return json(res, 200, { text: said, ...(await commandPlan(ownerId, await command(said, Date.now()))) })
       const r = db.reqs.find(x => x.id === url.searchParams.get('id') && x.ownerId === ownerId)
       return json(res, 200, { text: r ? await tidy(said, r.text) : said })
     }

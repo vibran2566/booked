@@ -41,7 +41,7 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   <h2>Where it goes</h2>
   <ul>
     <li><b>Telegram</b> delivers the messages and sends the replies the owner picks.</li>
-    <li><b>OpenAI API</b> (when the business has set an OpenAI key): each customer message is sent to OpenAI to work out what the customer wants and which day and time they mean. Voice messages from customers, and replies the owner dictates on the glasses, are sent to OpenAI to be written down; Booked keeps the text, not the recording. OpenAI does not use API data to train its models. Without a key, Booked reads messages with simple rules on its own server, voice messages are shown only as "voice message", and nothing goes to OpenAI.</li>
+    <li><b>OpenAI API</b> (when the business has set an OpenAI key): each customer message is sent to OpenAI to work out what the customer wants and which day and time they mean. Voice messages from customers, and replies or commands the owner speaks to the glasses, are sent to OpenAI to be written down; Booked keeps the text, not the recording. OpenAI does not use API data to train its models. Without a key, Booked reads messages with simple rules on its own server, voice messages are shown only as "voice message", and nothing goes to OpenAI.</li>
     <li><b>Google Calendar</b> (only if the owner connects it): Booked reads busy times from the owner's calendar and adds, moves or removes the appointments it makes.</li>
     <li><b>The business's Booked server</b> stores everything above in one file. The glasses app only talks to that server; it holds no API keys.</li>
   </ul>
