@@ -9,7 +9,7 @@ export type Plan = { full: string; intent: Intent; when: When; slots: number[]; 
 // The glasses font draws Latin (with accents) and Cyrillic but not Arabic, CJK or
 // most emoji (checked in the simulator), so cards fall back to the AI's English gist.
 const strip = (s: string) => s.replace(/[\p{Extended_Pictographic}️‍]/gu, '').replace(/\s+/g, ' ').trim()
-const drawable = (s: string) => /^[ -ɏЀ-ӿ‐-‧]*$/.test(s)
+export const drawable = (s: string) => /^[ -ɏЀ-ӿ‐-‧]*$/.test(s)
 export const cardText = (text: string, gist?: string) => (drawable(strip(text)) ? strip(text) : gist ?? '(message in another language)')
 export const cardName = (name: string) => (drawable(strip(name)) && strip(name) ? strip(name) : 'Customer')
 

@@ -12,6 +12,7 @@ export type Sent = { method: string; chat_id?: number; text?: string }
 export async function fakeTelegram() {
   const sent: Sent[] = []
   const updates: object[] = []
+  const files = new Map<string, Uint8Array>() // file_id -> bytes, served by getFile and /file/
   let next = 1
   const server = http.createServer(async (req, res) => {
     let s = ''
@@ -19,6 +20,8 @@ export async function fakeTelegram() {
     const p = s ? JSON.parse(s) : {}
     const method = req.url!.split('/').pop()!
     const ok = (result: unknown) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ok: true, result }))
+    if (req.url!.startsWith('/file/')) return files.has(method) ? res.writeHead(200).end(files.get(method)) : res.writeHead(404).end()
+    if (method === 'getFile') return ok({ file_id: p.file_id, file_path: `voice/${p.file_id}` })
     if (method === 'getMe') return ok({ username: 'TestBot' })
     if (method === 'getUpdates') {
       // Long poll, shortened: answer as soon as there is something, or after 200 ms.
@@ -43,9 +46,27 @@ export async function fakeTelegram() {
     message(from: number, text: string) {
       updates.push({ update_id: next++, message: { message_id: next, from: { id: from, first_name: `U${from}` }, chat: { id: from, type: 'private', first_name: `U${from}` }, text } })
     },
+    update: (u: object) => updates.push({ update_id: next++, ...u }),
+    file: (fileId: string, bytes: Uint8Array) => files.set(fileId, bytes),
     forget: () => updates.splice(0), // a new server starts at offset 0: don't replay the last one's messages
     close: () => server.close(),
   }
+}
+
+// OpenAI's transcription endpoint: answers `text` and keeps each uploaded file.
+// Anything else (the message reader) gets a 404, so the server falls back to its rules.
+export async function fakeOpenAI(text = 'can I come thursday at 5:30') {
+  const uploads: { name: string; bytes: Uint8Array; model: string }[] = []
+  const server = http.createServer(async (req, res) => {
+    if (req.url !== '/v1/audio/transcriptions') return res.writeHead(404, { 'Content-Type': 'application/json' }).end('{"error":{"message":"not faked"}}')
+    const form = await new Request('http://x', { method: 'POST', headers: req.headers as HeadersInit, body: req as any, duplex: 'half' } as RequestInit).formData()
+    const file = form.get('file') as File
+    uploads.push({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()), model: String(form.get('model')) })
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ text: fake.text }))
+  })
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
+  const fake = { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, uploads, text, close: () => server.close() }
+  return fake
 }
 
 const freePort = () =>

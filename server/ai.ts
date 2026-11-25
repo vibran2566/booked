@@ -68,7 +68,7 @@ export async function readMessage(text: string, now: number, context = '', ai = 
     const calendar = cal
       .map((t, i) => `${iso(t)} ${new Date(t).toLocaleDateString('en-US', { weekday: 'long' })}${i === 0 ? ' (today)' : i === 1 ? ' (tomorrow)' : ''}`)
       .join('\n')
-    const r = await fetch('https://api.openai.com/v1/chat/completions', {
+    const r = await fetch(`${process.env.OPENAI_API ?? 'https://api.openai.com'}/v1/chat/completions`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${KEY}`, 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(8000),

@@ -9,6 +9,7 @@ import {
   TextContainerUpgrade,
   type EvenHubEvent,
 } from '@evenrealities/even_hub_sdk'
+import { startVoice, voiceEvent, type VoiceUi } from './voice.ts'
 
 // Empty when the Booked server hosts the app; the server's public URL in a packaged build.
 // ?api= points the app at another server, e.g. the demo server on :8788.
@@ -38,6 +39,7 @@ type State = {
   pending?: { id: string; label: string; sendAt: number } // held for undo, not sent yet
   notice?: { text: string; at: number } // result of the last action that went out
   serverNow: number
+  voice?: boolean // the server can write down dictation
 }
 
 const bridge = await waitForEvenAppBridge()
@@ -57,7 +59,7 @@ async function api<T>(path: string, body?: object): Promise<T> {
   const r = await fetch(API + path, {
     method: body ? 'POST' : 'GET',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: body && JSON.stringify(body),
+    body: body instanceof Blob ? body : body && JSON.stringify(body), // a Blob: dictation audio
   })
   if (r.status === 401) throw new Error('unlinked')
   if (!r.ok) throw new Error(`Server ${r.status}`)
@@ -79,7 +81,7 @@ const list = (id: number, name: string, y: number, rows: number, items: string[]
     itemContainer: new ListItemContainerProperty({ itemCount: items.length, itemName: items, itemWidth: W, isItemSelectBorderEn: 1 }),
   })
 
-type Screen = 'home' | 'menu' | 'request' | 'late' | 'days' | 'day' | 'appt' | 'move' | 'pair'
+type Screen = 'home' | 'menu' | 'request' | 'late' | 'days' | 'day' | 'appt' | 'move' | 'pair' | 'voice'
 let screen: Screen | null = null
 let state: State | null = null
 let skew = 0 // server clock minus ours, for the undo countdown
@@ -181,10 +183,34 @@ async function openMenu() {
 // already booked / keep), then "Busy": at most 5 rows. The list is sized to fit
 // every row, so it never scrolls (scrolling is slow on the glasses).
 
+// voice: reply by voice (src/voice.ts); its screens show through here and return to the card or home.
+const VOICE_ROW = { id: 'voice', label: 'Reply by voice' }
+const voiceUi: VoiceUi = {
+  bridge,
+  api,
+  page: (head, items) =>
+    show('voice', items
+      ? { textObject: [text(1, 'voice', 0, 288 - items.length * ROW, head)], listObject: [list(2, 'voice-rows', 288 - items.length * ROW, items.length, items)] }
+      : { textObject: [text(1, 'voice', 0, 96, head, 1)] }),
+  back: async () => {
+    const r = state?.requests.find(x => x.id === open?.id)
+    if (r) await openRequest(r)
+    else await renderHome()
+  },
+  sent: async toast => {
+    open = null
+    if (toast) flash(toast)
+    await refresh().catch(() => {})
+    await renderHome()
+  },
+}
+
 async function openRequest(r: Request) {
   open = r
-  const actions = r.options.filter(o => o.id !== 'busy' && o.id !== 'skip')
+  // voice: its row costs one time at most, so the rows still fit 5.
+  const actions = r.options.filter(o => o.id !== 'busy' && o.id !== 'skip').slice(0, state?.voice ? 3 : 4)
   rows = actions.length ? [...actions, ...r.options.filter(o => o.id === 'busy')] : r.options
+  if (state?.voice) rows = [...rows, VOICE_ROW]
   const msg = `${r.name}: "${r.text}"`
   const line = msg.length > 58 ? msg.slice(0, 55) + '..."' : msg
   // A note ("Tmrw 2:00 PM is taken") takes a second line; 5 rows still fit below it (74 + 5 * 42 <= 288).
@@ -290,8 +316,11 @@ async function pair() {
 const typeOf = (e?: { eventType?: OsEventTypeList }) => (e ? (e.eventType ?? OsEventTypeList.CLICK_EVENT) : null)
 
 async function onEvent(e: EvenHubEvent) {
+  if (screen === 'voice') return void (await voiceEvent(e)) // voice: mic audio, taps and double-taps while replying by voice
   const types = [typeOf(e.sysEvent), typeOf(e.textEvent), typeOf(e.listEvent)]
   if (busy) return
+  // voice: press and hold on a card to talk, let go to finish.
+  if (screen === 'request' && open && state?.voice && types.includes(OsEventTypeList.LONG_PRESS_EVENT)) return void (await startVoice(voiceUi, open, true))
 
   if (types.includes(OsEventTypeList.DOUBLE_CLICK_EVENT)) {
     // Back one level; from home, exit.
@@ -334,6 +363,7 @@ async function onEvent(e: EvenHubEvent) {
       if (opt.id === 'late' && late) flash(noText(late.reach, late.name))
       if (opt.id === 'lateAll') return void (await openLate('all', `everyone left today (${state?.lateAll})`))
     } else if (screen === 'request' && open) {
+      if (opt.id === 'voice') return void (await startVoice(voiceUi, open)) // voice
       // Held for 5 s on the server; home shows the countdown, and a tap undoes it.
       const r = await api<{ toast?: string }>('/api/act', { id: open.id, option: opt.id })
       open = null
