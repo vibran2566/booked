@@ -1,8 +1,9 @@
 // The glasses' schedule browser (day -> appointments) and the messages for
 // changes the owner starts from it. Pure, so it is unit-tested.
 import type { Appt } from './store.ts'
-import { freeSlots, label, midnight, nextDays, pickSlots, spoken, type Hours, type Interval } from './time.ts'
+import { freeSlots, label, midnight, nextDays, pickSlots, type Hours, type Interval } from './time.ts'
 import { cardName } from './plan.ts'
+import { say } from './i18n.ts'
 
 const MIN = 60_000
 const hm = (t: number) => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
@@ -68,15 +69,9 @@ export function moveSlots(a: Appt, busy: Interval[], hours: Hours, slotMin: numb
 export const walkInSlot = (busy: Interval[], hours: Hours, slotMin: number, now: number): number | undefined =>
   freeSlots({ when: { days: [midnight(now)] }, busy, hours, slotMin, now, limit: 1, leadMin: 0 }).find(t => midnight(t) === midnight(now))
 
-export const moveText = (name: string, from: number, to: number, now: number) =>
-  `Hi ${name}, could we move your appointment from ${spoken(from, now)} to ${midnight(from) === midnight(to) ? hm(to) : spoken(to, now)}? Reply yes, or tell me a time that works.`
-
-export function cancelText(start: number, now: number) {
-  const when = spoken(start, now)
-  return `Sorry, I need to cancel your appointment ${/^to/.test(when) ? '' : 'on '}${when}. Message me anytime to rebook.`
-}
-
-export const lateText = (start: number, minutes: number) => `Running about ${minutes} min late, sorry! See you around ${hm(start + minutes * MIN)}.`
+export const moveText = (name: string, from: number, to: number, now: number) => say({ k: 'ask', name, from, to }, now)
+export const cancelText = (start: number, now: number) => say({ k: 'ownerCancel', start }, now)
+export const lateText = (start: number, minutes: number) => say({ k: 'late', start, minutes })
 
 // The result line after telling several customers: who got it, who the owner must text.
 export function lateResult(told: string[], skipped: string[], minutes: number): string {

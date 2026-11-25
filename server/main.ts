@@ -2,9 +2,10 @@ import http from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { extname, normalize } from 'node:path'
 import { db, save, prune, bizFor, id, type Biz, type Req, type Appt } from './store.ts'
-import { askedTime, label, midnight, pickSlots, spoken as spokenAt, type Asked, type Interval, type When } from './time.ts'
+import { askedTime, label, midnight, pickSlots, type Asked, type Interval, type When } from './time.ts'
 import { scheduleDays, moveSlots, walkInSlot, moveText, cancelText, reach, reachNote, proposalBusy, lateList, lateText, lateResult, type Reach } from './schedule.ts'
 import { aiName } from './ai.ts'
+import { say } from './i18n.ts'
 import { planRequest, card, cardText, cardName } from './plan.ts'
 import { authUrl, finishAuth, googleReady, googleBusy, googleInsert, googleMove, googleDelete } from './google.ts'
 import { admin, base, loginLink, readBody } from './admin.ts'
@@ -52,7 +53,6 @@ async function send(biz: Biz, chatId: number, via: 'business' | 'bot', text: str
 
 const hm = (t: number) => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
 
-const spoken = (t: number) => spokenAt(t, Date.now())
 
 const booked = (ownerId: number) => db.appts.filter(a => a.ownerId === ownerId && a.status === 'booked')
 
@@ -436,21 +436,21 @@ async function answer(req: Req, option: string): Promise<string> {
 
   if (option === 'confirm' && appt) {
     // "Keep" after they turned down our proposed move, else "Already booked".
-    await send(biz, req.chatId, req.via, req.proposal ? `No problem, keeping you ${spoken(appt.start)} ✓` : `You're already booked ${spoken(appt.start)} ✓ See you then!`)
+    await send(biz, req.chatId, req.via, say({ k: req.proposal ? 'keep' : 'already', start: appt.start }))
     appt.proposed = undefined
     return finish(`Confirmed ${req.name} ${label(appt.start, Date.now())}`)
   }
 
   if (option === 'busy') {
     const cur = booked(ownerId).find(a => a.start <= Date.now() && a.end > Date.now())
-    await send(biz, req.chatId, req.via, cur ? `With a client right now, I'll get back to you by ${hm(cur.end)}.` : "Busy right now, I'll get back to you soon.")
+    await send(biz, req.chatId, req.via, say({ k: 'busy', until: cur?.end }))
     return finish('Sent: busy')
   }
 
   // Cancel messages the customer first and only then changes the calendar, so a
   // refused message never leaves a change the customer doesn't know about.
   if (option === 'cancel' && appt) {
-    await send(biz, req.chatId, req.via, `Cancelled your appointment ${spoken(appt.start)}. Message me anytime to rebook.`)
+    await send(biz, req.chatId, req.via, say({ k: 'cancelled', start: appt.start }))
     appt.status = 'cancelled'
     appt.proposed = undefined
     if (appt.gid && biz.google) await googleDelete(biz, appt.gid).catch(e => console.warn('Google delete failed:', e.message))
@@ -476,7 +476,7 @@ async function answer(req: Req, option: string): Promise<string> {
     const was = { start: moving.start, end: moving.end, made: moving.made, proposed: moving.proposed }
     Object.assign(moving, { start, end, made: Date.now(), proposed: undefined })
     save()
-    await send(biz, req.chatId, req.via, `Moved you to ${spoken(start)} ✓`).catch(e => {
+    await send(biz, req.chatId, req.via, say({ k: 'moved', start })).catch(e => {
       Object.assign(moving, was)
       throw e
     })
@@ -486,7 +486,7 @@ async function answer(req: Req, option: string): Promise<string> {
   const a: Appt = { id: id(), ownerId, chatId: req.chatId, via: req.via, name: req.name, start, end, made: Date.now(), status: 'booked' }
   db.appts.push(a)
   save()
-  await send(biz, req.chatId, req.via, `Booked you ${spoken(start)} ✓ See you then!`).catch(e => {
+  await send(biz, req.chatId, req.via, say({ k: 'booked', start })).catch(e => {
     db.appts.splice(db.appts.indexOf(a), 1)
     throw e
   })

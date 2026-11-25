@@ -5,10 +5,11 @@ import http from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { networkInterfaces } from 'node:os'
 import { db, save, id, type Biz, type Appt } from './store.ts'
-import { candidates, label, midnight, nextDays, spoken, type Interval } from './time.ts'
+import { candidates, label, midnight, nextDays, type Interval } from './time.ts'
 import type { Reach } from './schedule.ts'
 import { googleInsert, googleMove, googleDelete } from './google.ts'
 import { miniAppUser } from './tgauth.ts'
+import { say } from './i18n.ts'
 
 // What the dashboard borrows from main.ts (calendar lookup, Telegram, the undo window).
 type Deps = {
@@ -251,7 +252,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, url: U
       pending: deps.hold(ownerId, `Cancelling ${a.name}`, undefined, async () => {
         if (a.status !== 'booked') return `${a.name} was already cancelled`
         // Message first, as in act(): a refused message never leaves a change the customer doesn't know about.
-        await deps.send(biz, a.chatId, a.via, `Sorry, I have to cancel your appointment ${spoken(a.start, Date.now())}. Message me anytime to rebook.`)
+        await deps.send(biz, a.chatId, a.via, say({ k: 'ownerCancel', start: a.start }))
         return cancel()
       }),
     })
@@ -274,7 +275,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, url: U
       pending: deps.hold(ownerId, `Moving ${a.name} to ${hm(start)}`, undefined, async () => {
         if (a.status !== 'booked') return `${a.name} was cancelled meanwhile`
         if (await clashes(start, end, a.id)) return 'That time just got taken. Pick another'
-        await deps.send(biz, a.chatId, a.via, `I've moved your appointment to ${spoken(start, Date.now())}. Reply here if that doesn't work for you.`)
+        await deps.send(biz, a.chatId, a.via, say({ k: 'ownerMove', start }))
         return move()
       }),
     })
