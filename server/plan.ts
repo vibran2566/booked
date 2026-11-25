@@ -1,23 +1,27 @@
 // What a new customer message turns into on the glasses. Shared by the server and
 // the stress test (eval/stress.ts), so both run exactly the same logic.
 import { readMessage, type Reply } from './ai.ts'
+import { guessLang, toLang, type Lang } from './i18n.ts'
 import { guessIntent, label, midnight, spoken, type Asked, type Interval, type Intent, type When } from './time.ts'
 
 export type Proposal = { start: number; yes: boolean } // the customer's answer to a move we proposed
-export type Plan = { full: string; intent: Intent; when: When; slots: number[]; already: boolean; gist?: string; asked?: Asked; proposal?: Proposal }
+export type Plan = { full: string; intent: Intent; when: When; slots: number[]; already: boolean; gist?: string; asked?: Asked; proposal?: Proposal; lang: Lang }
 
 // The glasses font draws Latin (with accents) and Cyrillic but not Arabic, CJK or
 // most emoji (checked in the simulator), so cards fall back to the AI's English gist.
+// "AR · " in front tells the owner the reply goes out in Arabic.
 const strip = (s: string) => s.replace(/[\p{Extended_Pictographic}️‍]/gu, '').replace(/\s+/g, ' ').trim()
 const drawable = (s: string) => /^[ -ɏЀ-ӿ‐-‧]*$/.test(s)
-export const cardText = (text: string, gist?: string) => (drawable(strip(text)) ? strip(text) : gist ?? '(message in another language)')
+export const cardText = (text: string, gist?: string, lang?: string) =>
+  (lang && lang !== 'en' ? `${lang.toUpperCase()} · ` : '') + (drawable(strip(text)) ? strip(text) : gist ?? '(message in another language)')
 export const cardName = (name: string) => (drawable(strip(name)) && strip(name) ? strip(name) : 'Customer')
 
 const MIN = 60_000
 
 // Unmistakable one-word answers to our proposal win over the model.
-const YES = /^(y|ya|yes|yea|yeah|yep|yup|sure|ok|okay|k|kk|works|that works|fine|deal|perfect|sounds good|cool|great|👍|👌)[\s!.👍]*$/iu
-const NO = /^(no|nope|nah|no sorry|sorry no|can'?t|cannot|i can'?t)\b(?!.*\b\d)/i
+// Also the yes/no of the languages Booked asks in (i18n.ts), for when the model is off.
+const YES = /^(y|ya|yes|yea|yeah|yep|yup|sure|ok|okay|k|kk|works|that works|fine|deal|perfect|sounds good|cool|great|👍|👌|да|хорошо|так|добре|sí|si|oui|ja|sim|evet|نعم|أيوه|ايوه|تمام|हाँ|हां)[\s!.👍]*$/iu
+const NO = /^(no|nope|nah|no sorry|sorry no|can'?t|cannot|i can'?t)\b(?!.*\b\d)|^(нет|ні|non|nein|não|hayır|لا|नहीं)[\s!.]*$/iu
 const answer = (text: string): Reply | undefined => (YES.test(text.trim()) ? 'yes' : NO.test(text.trim()) ? 'no' : undefined)
 
 type Booking = Interval & { made?: number; proposed?: { start: number; at: number } }
@@ -28,6 +32,7 @@ export async function planRequest(o: {
   now: number
   booking?: Booking // their next booking
   ai?: boolean // false: read with the rule parser only
+  lang?: string // what we know of their language: earlier messages, else Telegram's app language
   slotsFor: (when: When, moving?: Interval, text?: string) => Promise<{ slots: number[]; asked?: Asked }>
 }): Promise<Plan | null> {
   // Follow-ups ("yo" then "can I get in at 2:30 wed") join the unanswered request.
@@ -40,7 +45,9 @@ export async function planRequest(o: {
     ? `The customer has a booking ${spoken(b.start, o.now)}${minsAgo !== undefined ? `, confirmed ${minsAgo} min ago` : ''}.` +
       (p ? ` ${Math.max(0, Math.round((o.now - p.at) / MIN))} min ago we asked them to move it to ${spoken(p.start, o.now)} and are waiting for their answer.` : '')
     : 'The customer has no booking.'
-  let { intent, when, gist, reply } = await readMessage(full, o.now, context, o.ai ?? true)
+  let { intent, when, gist, reply, lang: read } = await readMessage(full, o.now, context, o.ai ?? true)
+  // A message with no words ("5?", "👍") keeps the language the chat already has.
+  const lang = read && /\p{L}/u.test(o.text) ? toLang(read) : guessLang(o.text, o.lang)
   // Nothing to move or cancel: a move is a new booking, a cancel just a message.
   if (!b && (intent === 'move' || (intent === 'other' && guessIntent(o.text) === 'move'))) intent = 'book'
   if (!b && intent === 'cancel') intent = 'other'
@@ -49,7 +56,7 @@ export async function planRequest(o: {
     reply = answer(o.text) ?? reply ?? 'none'
     // "yes, but 5 is better" names another time: a counter-offer, not a yes.
     if (reply === 'yes' && when.atMin !== undefined && when.atMin !== (p.start - midnight(p.start)) / MIN) reply = 'none'
-    if (reply === 'yes') return { full, intent: 'move', when, slots: [p.start], already: false, gist, proposal: { start: p.start, yes: true } }
+    if (reply === 'yes') return { full, intent: 'move', when, slots: [p.start], already: false, gist, proposal: { start: p.start, yes: true }, lang }
     // Turning down our move keeps the booking, unless they explicitly cancel it.
     const named = when.atMin !== undefined || when.fromMin !== undefined || when.toMin !== undefined
     if (reply === 'no' && !(intent === 'move' && named) && !(intent === 'cancel' && /cancel/i.test(o.text))) intent = 'other'
@@ -73,7 +80,7 @@ export async function planRequest(o: {
   if (already) intent = 'book'
   const { slots, asked } = intent === 'book' || intent === 'move' ? await o.slotsFor(when, intent === 'move' ? b : undefined, full) : { slots: [] }
   const proposal = p && reply === 'no' ? { start: p.start, yes: false } : undefined
-  return { full, intent, when, slots, already, gist, asked: already ? undefined : asked, proposal }
+  return { full, intent, when, slots, already, gist, asked: already ? undefined : asked, proposal, lang }
 }
 
 export type Option = { id: string; label: string }

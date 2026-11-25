@@ -22,6 +22,7 @@ export type Req = {
   slots: number[]
   already?: boolean // they asked for the exact time they're already booked at
   gist?: string // short English summary, shown when the glasses can't draw the text
+  lang?: string // language Booked replies in (ISO 639-1), see i18n.ts
   asked?: Asked // the exact time they asked for, when it isn't a normal free slot
   proposal?: { start: number; yes: boolean } // their answer to a move the owner proposed
   status: 'new' | 'done'
@@ -48,6 +49,7 @@ type Data = {
   devices: Record<string, number> // device token -> ownerId
   pairs: Record<string, { code: string; ownerId?: number; token?: string; expires: number }>
   customers: Record<string, number> // plain-bot customer chat -> ownerId
+  langs: Record<string, Record<string, string>> // ownerId -> customer chat -> their language, for messages the owner starts
   oauth: Record<string, { ownerId: number; expires: number }> // OAuth state nonce
   sessions: Record<string, { ownerId: number; expires: number; login?: boolean }> // dashboard: one-time login tokens and signed-in sessions
   offset: number // Telegram getUpdates offset
@@ -64,13 +66,15 @@ export function load(file = FILE): Data {
     s = readFileSync(file, 'utf8')
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
-    return { biz: {}, reqs: [], appts: [], devices: {}, pairs: {}, customers: {}, oauth: {}, sessions: {}, offset: 0 }
+    return { biz: {}, reqs: [], appts: [], devices: {}, pairs: {}, customers: {}, langs: {}, oauth: {}, sessions: {}, offset: 0 }
   }
   return JSON.parse(s.replace(/^\uFEFF/, '')) // a BOM, e.g. after editing the file in Notepad
 }
 
 export const db = load()
 db.sessions ??= {} // stores written before the dashboard existed
+db.langs ??= {}
+export const langOf = (ownerId: number, chatId: number): string | undefined => db.langs[ownerId]?.[chatId]
 
 export function save() {
   mkdirSync(dirname(FILE), { recursive: true })

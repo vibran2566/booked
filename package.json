@@ -10,7 +10,7 @@
     "pack": "npm run build && evenhub pack app.json dist -o booked.ehpk --sdk-ver 0.0.16",
     "simulate": "evenhub-simulator http://localhost:5173",
     "server": "node --env-file=.env --experimental-strip-types --no-warnings server/main.ts",
-    "test": "node --experimental-strip-types --no-warnings --test server/time.test.ts server/schedule.test.ts server/tgauth.test.ts server/hardening.test.ts",
+    "test": "node --experimental-strip-types --no-warnings --test server/time.test.ts server/schedule.test.ts server/tgauth.test.ts server/hardening.test.ts server/i18n.test.ts",
     "demo": "node --env-file-if-exists=.env --experimental-strip-types --no-warnings server/demo.ts",
     "stress": "node --env-file-if-exists=.env --experimental-strip-types --no-warnings eval/stress.ts",
     "pack:prod": "tsc --noEmit && node --env-file-if-exists=.env --experimental-strip-types --no-warnings scripts/pack.ts",

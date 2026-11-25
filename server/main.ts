@@ -1,7 +1,7 @@
 import http from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { extname, normalize } from 'node:path'
-import { db, save, prune, bizFor, id, type Biz, type Req, type Appt } from './store.ts'
+import { db, save, prune, bizFor, id, langOf, type Biz, type Req, type Appt } from './store.ts'
 import { askedTime, label, midnight, pickSlots, type Asked, type Interval, type When } from './time.ts'
 import { scheduleDays, moveSlots, walkInSlot, moveText, cancelText, reach, reachNote, proposalBusy, lateList, lateText, lateResult, type Reach } from './schedule.ts'
 import { aiName } from './ai.ts'
@@ -95,7 +95,8 @@ const upcoming = (ownerId: number, chatId: number) =>
 // Past 10 messages in 10 minutes a chat is read by the rule parser, not OpenAI.
 const aiAllowed = limiter(10, 10 * MIN)
 
-async function onCustomer(biz: Biz, chatId: number, via: Req['via'], name: string, text: string) {
+// tgLang: Telegram's app language for the sender, the fallback for their language.
+async function onCustomer(biz: Biz, chatId: number, via: Req['via'], name: string, text: string, tgLang?: string) {
   // A follow-up updates the customer's unanswered request in place, so its id
   // (and a card already open on the glasses) stays valid.
   const prev = db.reqs.find(r => r.ownerId === biz.ownerId && r.chatId === chatId && r.status === 'new')
@@ -103,14 +104,15 @@ async function onCustomer(biz: Biz, chatId: number, via: Req['via'], name: strin
   if (prev?.text.split(' / ').at(-1) === text) return
   const appt = upcoming(biz.ownerId, chatId)
   const plan = await planRequest({
-    text, prevText: prev?.text, now: Date.now(), booking: appt, ai: aiAllowed(`${biz.ownerId}:${chatId}`),
+    text, prevText: prev?.text, now: Date.now(), booking: appt, ai: aiAllowed(`${biz.ownerId}:${chatId}`), lang: langOf(biz.ownerId, chatId) ?? tgLang,
     slotsFor: (when, moving, full) => slotsFor(biz, when, moving ? appt : undefined, full),
   })
   // Customer texts stay out of the log: only what Booked made of them.
   if (!plan) return console.log(`[${biz.name}] message (${text.length} chars) -> ack, not shown`)
-  const { full, intent, slots, already, gist, asked, proposal } = plan
-  if (prev) Object.assign(prev, { text: full, at: Date.now(), intent, slots, already, gist, asked, proposal })
-  else db.reqs.push({ id: id(), ownerId: biz.ownerId, chatId, via, name, text: full, at: Date.now(), intent, slots, already, gist, asked, proposal, status: 'new' })
+  const { full, intent, slots, already, gist, asked, proposal, lang } = plan
+  if (prev) Object.assign(prev, { text: full, at: Date.now(), intent, slots, already, gist, asked, proposal, lang })
+  else db.reqs.push({ id: id(), ownerId: biz.ownerId, chatId, via, name, text: full, at: Date.now(), intent, slots, already, gist, asked, proposal, lang, status: 'new' })
+  db.langs[biz.ownerId] = { ...db.langs[biz.ownerId], [chatId]: lang } // for messages the owner starts later
   save()
   console.log(`[${biz.name}] message (${text.length} chars) -> ${intent}, ${slots.length} slots`)
 }
@@ -174,6 +176,7 @@ function forget(ownerId: number) {
   }
   drop(db.devices, v => v === ownerId)
   drop(db.customers, v => v === ownerId)
+  delete db.langs[ownerId]
   drop(db.sessions, v => v.ownerId === ownerId)
   drop(db.oauth, v => v.ownerId === ownerId)
   drop(db.pairs, v => v.ownerId === ownerId)
@@ -198,7 +201,7 @@ async function onBotMessage(m: any) {
   const shop = db.biz[db.customers[m.chat.id]]
   const owner = db.biz[m.from.id]
   // A customer's "143000" is a message, not a pairing code (an owner testing their own link can still pair).
-  if (shop && !text.startsWith('/') && !(owner && CODE.test(text))) return onCustomer(shop, m.chat.id, 'bot', m.from.first_name, text)
+  if (shop && !text.startsWith('/') && !(owner && CODE.test(text))) return onCustomer(shop, m.chat.id, 'bot', m.from.first_name, text, m.from.language_code)
   if (shop && !owner && text !== '/start setup') return // customers' commands never reach the owner side
 
   if (CODE.test(text)) {
@@ -274,7 +277,7 @@ async function onUpdate(u: any) {
       return
     }
     lastIn.set(chatKey(biz.ownerId, bm.chat.id), bm.date * 1000)
-    if (bm.text) await onCustomer(biz, bm.chat.id, 'business', bm.chat.first_name ?? 'Customer', bm.text)
+    if (bm.text) await onCustomer(biz, bm.chat.id, 'business', bm.chat.first_name ?? 'Customer', bm.text, bm.from?.language_code)
     return
   }
   if (u.message?.text && u.message.chat.type === 'private') await onBotMessage(u.message)
@@ -384,7 +387,7 @@ function state(ownerId: number) {
   const requests = db.reqs
     .filter(r => r.ownerId === ownerId && r.status === 'new' && !heldReqs.has(r.id))
     .sort((a, b) => a.at - b.at)
-    .map(r => ({ id: r.id, name: cardName(r.name), text: cardText(r.text, r.gist), intent: r.intent, ...card(r, upcoming(ownerId, r.chatId), now) }))
+    .map(r => ({ id: r.id, name: cardName(r.name), text: cardText(r.text, r.gist, r.lang), intent: r.intent, ...card(r, upcoming(ownerId, r.chatId), now) }))
   return {
     name: biz.name,
     now: cur && { name: cardName(cur.name), until: hm(cur.end) },
@@ -436,21 +439,21 @@ async function answer(req: Req, option: string): Promise<string> {
 
   if (option === 'confirm' && appt) {
     // "Keep" after they turned down our proposed move, else "Already booked".
-    await send(biz, req.chatId, req.via, say({ k: req.proposal ? 'keep' : 'already', start: appt.start }))
+    await send(biz, req.chatId, req.via, say({ k: req.proposal ? 'keep' : 'already', start: appt.start }, Date.now(), req.lang))
     appt.proposed = undefined
     return finish(`Confirmed ${req.name} ${label(appt.start, Date.now())}`)
   }
 
   if (option === 'busy') {
     const cur = booked(ownerId).find(a => a.start <= Date.now() && a.end > Date.now())
-    await send(biz, req.chatId, req.via, say({ k: 'busy', until: cur?.end }))
+    await send(biz, req.chatId, req.via, say({ k: 'busy', until: cur?.end }, Date.now(), req.lang))
     return finish('Sent: busy')
   }
 
   // Cancel messages the customer first and only then changes the calendar, so a
   // refused message never leaves a change the customer doesn't know about.
   if (option === 'cancel' && appt) {
-    await send(biz, req.chatId, req.via, say({ k: 'cancelled', start: appt.start }))
+    await send(biz, req.chatId, req.via, say({ k: 'cancelled', start: appt.start }, Date.now(), req.lang))
     appt.status = 'cancelled'
     appt.proposed = undefined
     if (appt.gid && biz.google) await googleDelete(biz, appt.gid).catch(e => console.warn('Google delete failed:', e.message))
@@ -476,7 +479,7 @@ async function answer(req: Req, option: string): Promise<string> {
     const was = { start: moving.start, end: moving.end, made: moving.made, proposed: moving.proposed }
     Object.assign(moving, { start, end, made: Date.now(), proposed: undefined })
     save()
-    await send(biz, req.chatId, req.via, say({ k: 'moved', start })).catch(e => {
+    await send(biz, req.chatId, req.via, say({ k: 'moved', start }, Date.now(), req.lang)).catch(e => {
       Object.assign(moving, was)
       throw e
     })
@@ -486,7 +489,7 @@ async function answer(req: Req, option: string): Promise<string> {
   const a: Appt = { id: id(), ownerId, chatId: req.chatId, via: req.via, name: req.name, start, end, made: Date.now(), status: 'booked' }
   db.appts.push(a)
   save()
-  await send(biz, req.chatId, req.via, say({ k: 'booked', start })).catch(e => {
+  await send(biz, req.chatId, req.via, say({ k: 'booked', start }, Date.now(), req.lang)).catch(e => {
     db.appts.splice(db.appts.indexOf(a), 1)
     throw e
   })
@@ -508,7 +511,7 @@ async function late(ownerId: number, minutes: number, appts: Appt[]): Promise<st
       continue
     }
     try {
-      await send(biz, a.chatId, a.via, lateText(a.start, minutes))
+      await send(biz, a.chatId, a.via, lateText(a.start, minutes, langOf(a.ownerId, a.chatId)))
       told.push(name)
     } catch (e) {
       console.warn(`Late message to ${name} not sent:`, (e as Error).message)
@@ -564,7 +567,7 @@ async function apptAction(ownerId: number, action: string, b: any) {
     return {
       pending: hold(ownerId, `Cancelling ${name} ${label(a.start, now)}`, undefined, async () => {
         if (a.status !== 'booked') return 'Already cancelled'
-        await send(biz, a.chatId, a.via, cancelText(a.start, Date.now()))
+        await send(biz, a.chatId, a.via, cancelText(a.start, Date.now(), langOf(a.ownerId, a.chatId)))
         drop(biz, a)
         return `Cancelled ${name}`
       }),
@@ -579,7 +582,7 @@ async function apptAction(ownerId: number, action: string, b: any) {
     return {
       pending: hold(ownerId, `Asking ${name} to move to ${label(start, now)}`, undefined, async () => {
         if (a.status !== 'booked') return 'Already cancelled'
-        await send(biz, a.chatId, a.via, moveText(a.name, a.start, start, Date.now()))
+        await send(biz, a.chatId, a.via, moveText(a.name, a.start, start, Date.now(), langOf(a.ownerId, a.chatId)))
         // The booking stays put until they answer; their reply arrives as a normal request.
         a.proposed = { start, at: Date.now() }
         save()
