@@ -139,5 +139,7 @@ export function card(r: CardReq, appt: Interval | undefined, now: number, info =
   if (r.promised) notes.push('Promised a reply')
   // Busy messages them and brings the card back later; Later sends nothing.
   options.splice(ANSWERS, Infinity, { id: 'busy', label: 'Busy, reply later' }, { id: 'later', label: 'Later, no message' })
+  // Nothing to answer (no times, no quick replies): it must still be clearable from the glasses.
+  if (options.length === 2) options.push({ id: 'skip', label: 'Dismiss' })
   return { note: notes.join(' · ') || undefined, options }
 }

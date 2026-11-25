@@ -16,7 +16,7 @@ describe('card', () => {
   test('at most 4 rows (the 5th is for voice): two answers, Busy, Later', () => {
     const slots = [1, 2, 3, 4].map(h => now + h * 60 * MIN)
     assert.deepEqual(ids(card({ intent: 'book', slots }, undefined, now)), [`slot:${slots[0]}`, `slot:${slots[1]}`, 'busy', 'later'])
-    assert.deepEqual(ids(card({ intent: 'book', slots: [] }, undefined, now)), ['busy', 'later'])
+    assert.deepEqual(ids(card({ intent: 'book', slots: [] }, undefined, now)), ['busy', 'later', 'skip']) // nothing to answer: Dismiss
     // Past Telegram's 24 h reply window: only clear it away.
     const old = card({ intent: 'book', slots, old: true }, undefined, now)
     assert.deepEqual(ids(old), ['skip', 'later'])
