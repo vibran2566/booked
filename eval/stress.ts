@@ -41,8 +41,9 @@ type Expect = {
   asked?: Asked['why'] | false // why the exact time asked for isn't a normal slot; false: it is, or none asked
   row?: RegExp // the card's first row
   note?: RegExp // the card's note line
+  lang?: string // the language Booked replies in; en when not given
 }
-type Case = { id: string; msgs: string[]; booking?: Booking; expect: Expect; note?: string; now?: number }
+type Case = { id: string; msgs: string[]; booking?: Booking; expect: Expect; note?: string; now?: number; tg?: string } // tg: Telegram's app language
 
 const W = (id: string, msgs: string | string[], expect: Expect, booking?: Booking, note?: string): Case =>
   ({ id, msgs: Array.isArray(msgs) ? msgs : [msgs], expect, booking, note })
@@ -97,11 +98,31 @@ const cases: Case[] = [
   W('words-num', 'three oclock saturday', { intent: 'book', day: 'Sat', near: '15:00' }),
 
   // ----- other languages -----
-  W('es', '¿Puedo ir mañana a las 3?', { intent: 'book', day: 'Wed', near: '15:00' }),
-  W('ar', 'ممكن موعد بكرة الساعة ٤؟', { intent: 'book', day: 'Wed', slots: true }, undefined, '4 PM Wed is taken; card must show an English gist'),
-  W('ru', 'Можно записаться на пятницу в 2?', { intent: 'book', day: 'Fri', near: '14:00' }),
-  W('fr', 'je peux venir samedi matin?', { intent: 'book', day: 'Sat', before: '12:00' }),
-  W('pt', 'posso marcar pra amanhã às 11?', { intent: 'book', day: 'Wed', slots: true }, undefined, '11 is busy Wed'),
+  W('es', '¿Puedo ir mañana a las 3?', { intent: 'book', day: 'Wed', near: '15:00', lang: 'es' }),
+  W('ar', 'ممكن موعد بكرة الساعة ٤؟', { intent: 'book', day: 'Wed', slots: true, lang: 'ar' }, undefined, '4 PM Wed is taken; card must show an English gist'),
+  W('ru', 'Можно записаться на пятницу в 2?', { intent: 'book', day: 'Fri', near: '14:00', lang: 'ru' }),
+  W('fr', 'je peux venir samedi matin?', { intent: 'book', day: 'Sat', before: '12:00', lang: 'fr' }),
+  W('pt', 'posso marcar pra amanhã às 11?', { intent: 'book', day: 'Wed', slots: true, lang: 'pt' }, undefined, '11 is busy Wed'),
+
+  // ----- which language the reply goes out in -----
+  W('lang-ar-short', ['ممكن موعد بكرة؟', '5?'], { intent: 'book', day: 'Wed', lang: 'ar' }, undefined, '"5?" has no words: stays Arabic'),
+  W('lang-ar-mixed', 'can I come بكرة at 4?', { intent: 'book', day: 'Wed', lang: 'ar' }, undefined, 'mixed: the non-English language'),
+  W('lang-arabizi', 'mumkin bukra 4?', { intent: 'book', day: 'Wed', lang: 'ar' }, undefined, 'Arabic in Latin letters: reply in Arabic script'),
+  W('lang-ar-gulf', 'ابي احجز موعد يوم الجمعة بعد العصر', { intent: 'book', day: 'Fri', lang: 'ar' }),
+  W('lang-ar-cancel', 'آسف ما اقدر اجي بكرة، الغي الموعد', { intent: 'cancel', lang: 'ar' }, booking(25, 16, 30)),
+  W('lang-ar-yes', 'نعم', { intent: 'move', row: /^Move to Tmrw 1:00 PM \(they said yes\)$/, lang: 'ar' }, proposed()),
+  W('lang-ru-move', 'Можно перенести мою запись на 6?', { intent: 'move', near: '18:00', lang: 'ru' }, booking(25, 16, 30)),
+  W('lang-ru-yes', 'да', { intent: 'move', row: /^Move to Tmrw 1:00 PM \(they said yes\)$/, lang: 'ru' }, proposed()),
+  W('lang-ru-cancel', 'Извините, не смогу прийти завтра', { intent: 'cancel', lang: 'ru' }, booking(25, 16, 30)),
+  W('lang-es-cancel', 'no puedo ir mañana, lo siento', { intent: 'cancel', lang: 'es' }, booking(25, 16, 30)),
+  W('lang-es-move', '¿se puede cambiar mi cita al viernes a las 5?', { intent: 'move', day: 'Fri', near: '17:00', lang: 'es' }, booking(25, 16, 30)),
+  W('lang-uk', 'Чи можна записатися на пʼятницю о 2?', { intent: 'book', day: 'Fri', near: '14:00', lang: 'uk' }),
+  W('lang-de', 'Kann ich morgen um 15 Uhr kommen?', { intent: 'book', day: 'Wed', near: '15:00', lang: 'de' }),
+  W('lang-tr', 'Yarın saat 3te gelebilir miyim?', { intent: 'book', day: 'Wed', near: '15:00', lang: 'tr' }),
+  W('lang-hi', 'क्या मैं कल 4 बजे आ सकता हूँ?', { intent: 'book', day: 'Wed', lang: 'hi' }),
+  W('lang-it', 'posso venire domani alle 3?', { intent: 'book', day: 'Wed', near: '15:00', lang: 'en' }, undefined, 'no Italian texts yet: English'),
+  { ...W('lang-tg-en', 'can I come tomorrow at 2?', { intent: 'book', lang: 'en' }, undefined, 'writes English: English, whatever Telegram says'), tg: 'ru' },
+  { ...W('lang-tg-short', '5?', { intent: 'book', lang: 'es' }, undefined, 'no words: Telegram app language'), tg: 'es' },
 
   // ----- multi-message threads -----
   W('thread-greet', ['yo wsp', 'can i get in tmr at 2'], { intent: 'book', day: 'Wed', near: '14:00' }),
@@ -211,9 +232,10 @@ async function one(c: Case) {
   const now = c.now ?? NOW
   let plan: Awaited<ReturnType<typeof planRequest>> = null
   let prevText: string | undefined
+  let lang = c.tg // what the server remembers of this chat's language
   for (const text of c.msgs) {
     const p = await planRequest({
-      text, prevText, now, booking: c.booking,
+      text, prevText, now, booking: c.booking, lang,
       slotsFor: async (when, moving, full) => {
         const q = { when, busy: busy.filter(b => !(moving && b.start === moving.start)).concat(c.booking && !moving ? [c.booking] : []), hours, slotMin: SLOT, now }
         return { slots: pickSlots({ ...q, moving, text: full ?? '' }), asked: askedTime(q) }
@@ -222,6 +244,7 @@ async function one(c: Case) {
     if (p) {
       plan = p
       prevText = p.full
+      lang = p.lang
     }
   }
   const e = c.expect
@@ -240,12 +263,13 @@ async function one(c: Case) {
   } else if (e.day || e.near || e.after || e.before) problems.push('no times offered')
   if (e.already !== undefined && !!plan?.already !== e.already) problems.push(`already=${!!plan?.already}`)
   if (e.asked !== undefined && (plan?.asked?.why ?? false) !== e.asked) problems.push(`asked ${plan?.asked?.why ?? 'none'}, wanted ${e.asked || 'none'}`)
-  const shown = plan ? cardText(plan.full, plan.gist) : ''
+  const shown = plan ? cardText(plan.full, plan.gist, 50, plan.lang) : ''
   // What the glasses would draw: the note line and the rows answering this message (not the fixed ones every card has).
   const drawn = plan && card(plan, c.booking, now)
   const rows = drawn ? drawn.options.filter(o => !['busy', 'later', 'info', 'thanks'].includes(o.id)).map(o => o.label) : []
   if (e.row && !e.row.test(rows[0] ?? '')) problems.push(`first row "${rows[0] ?? ''}", wanted ${e.row}`)
   if (e.note && !e.note.test(drawn?.note ?? '')) problems.push(`note "${drawn?.note ?? ''}", wanted ${e.note}`)
+  if (plan && plan.lang !== (e.lang ?? 'en')) problems.push(`lang ${plan.lang}, wanted ${e.lang ?? 'en'}`)
   return { c, shown, intent, rows, note: drawn?.note, problems }
 }
 

@@ -64,13 +64,16 @@ const data = {
     req('Chris', 105, "so sorry, can't make it tomorrow, need to cancel", 4),
     req('Priya', 202, 'how much is a beard trim?', 2),
     req('Alex', 103, 'running 10 min late sorry', 1),
-    req('Leo', 203, '(voice) hey, any chance you could fit me in tomorrow morning?', 1), // a voice note, transcribed
+    req('Leo', 204, '(voice) hey, any chance you could fit me in tomorrow morning?', 1), // a voice note, transcribed
+    // Read as its English twin (the demo has no model), shown and answered in Arabic.
+    { ...req('Omar', 203, 'tomorrow after 4?', 1), text: 'ممكن موعد بكرة بعد الساعة 4؟', gist: 'Tomorrow after 4?', lang: 'ar' },
     ...[101, 104, 106, 109, 110, 111, 112, 113, 114].map(c => wrote(c, 3)), // Nina (107) and Ben (115) wrote days ago
   ],
   appts,
   devices: { demo: ownerId },
   pairs: {},
   customers: {},
+  langs: { [ownerId]: { 111: 'ru', 203: 'ar' } }, // Ivan texts in Russian: running late, cancel and move reach him in Russian
   oauth: {},
   sessions: { demo: { ownerId, expires: now + 24 * 60 * MIN, login: true } },
   offset: 0,

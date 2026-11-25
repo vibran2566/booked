@@ -69,9 +69,9 @@ export function moveSlots(a: Appt, busy: Interval[], hours: Hours, slotMin: numb
 export const walkInSlot = (busy: Interval[], hours: Hours, slotMin: number, now: number): number | undefined =>
   freeSlots({ when: { days: [midnight(now)] }, busy, hours, slotMin, now, limit: 1, leadMin: 0 }).find(t => midnight(t) === midnight(now))
 
-export const moveText = (name: string, from: number, to: number, now: number) => say({ k: 'ask', name, from, to }, now)
-export const cancelText = (start: number, now: number) => say({ k: 'ownerCancel', start }, now)
-export const lateText = (start: number, minutes: number) => say({ k: 'late', start, minutes })
+export const moveText = (name: string, from: number, to: number, now: number, lang?: string) => say({ k: 'ask', name, from, to }, now, lang)
+export const cancelText = (start: number, now: number, lang?: string) => say({ k: 'ownerCancel', start }, now, lang)
+export const lateText = (start: number, minutes: number, lang?: string) => say({ k: 'late', start, minutes }, Date.now(), lang)
 
 // The result line after telling several customers: who got it, who the owner must text.
 export function lateResult(told: string[], skipped: string[], minutes: number): string {

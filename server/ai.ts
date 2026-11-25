@@ -9,7 +9,7 @@ const time = (description: string) => ({ type: ['string', 'null'], description }
 const SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['intent', 'dates', 'at_time', 'from_time', 'to_time', 'gist', 'proposal_reply'],
+  required: ['intent', 'dates', 'at_time', 'from_time', 'to_time', 'gist', 'proposal_reply', 'lang'],
   properties: {
     intent: { type: 'string', enum: ['book', 'move', 'cancel', 'other', 'ack'] },
     dates: { type: 'array', items: { type: 'string' }, description: 'YYYY-MM-DD dates from the calendar the customer means. Empty if no day is mentioned.' },
@@ -18,6 +18,7 @@ const SCHEMA = {
     to_time: time('Latest acceptable time of day, 24h HH:MM, or null'),
     gist: { type: 'string', description: 'What they want in plain English, at most 40 characters, e.g. "Tomorrow at 4?" or "Asks the price of a fade"' },
     proposal_reply: { type: 'string', enum: ['yes', 'no', 'none'], description: 'Only when we asked them to move their booking: their answer to that. none otherwise.' },
+    lang: { type: ['string', 'null'], description: 'ISO 639-1 code of the language the customer writes in; Arabic in Latin letters ("mumkin bukra 4?") is ar' },
   },
 }
 
@@ -51,7 +52,7 @@ const iso = (t: number) => {
 }
 
 export type Reply = 'yes' | 'no' | 'none'
-export type Reading = { intent: Intent; when: When; gist?: string; reply?: Reply }
+export type Reading = { intent: Intent; when: When; gist?: string; reply?: Reply; lang?: string }
 
 // Reads a customer's message(s) into an intent and a time window with OpenAI when
 // a key is set; the rule parser otherwise, and on any failure, so no message is lost.
@@ -87,7 +88,7 @@ export async function readMessage(text: string, now: number, context = '', ai = 
     if (!r.ok) throw new Error(j.error?.message ?? `HTTP ${r.status}`)
     const msg = j.choices[0].message
     if (msg.refusal || !msg.content) return rules
-    const out = JSON.parse(msg.content) as { intent: Intent; dates: string[]; at_time: string | null; from_time: string | null; to_time: string | null; gist: string; proposal_reply: Reply }
+    const out = JSON.parse(msg.content) as { intent: Intent; dates: string[]; at_time: string | null; from_time: string | null; to_time: string | null; gist: string; proposal_reply: Reply; lang: string | null }
 
     // Dates outside the calendar (too far ahead, or made up) give no days, so no times.
     const days = out.dates.length ? cal.filter(t => out.dates.includes(iso(t))) : nextDays(now, 7)
@@ -96,7 +97,7 @@ export async function readMessage(text: string, now: number, context = '', ai = 
     // The model now and then inverts a window ("8ish b4 work" as after 5, before 9): ignore it.
     const window = from !== undefined && to !== undefined && from >= to ? {} : { fromMin: from, toMin: to }
     const when: When = atMin !== undefined ? { days, atMin, fromMin: atMin - 60, toMin: atMin + 120 } : { days, ...window }
-    return { intent: out.intent, when, gist: out.gist.slice(0, 40), reply: out.proposal_reply }
+    return { intent: out.intent, when, gist: out.gist.slice(0, 40), reply: out.proposal_reply, lang: out.lang ?? undefined }
   } catch (e) {
     console.warn('OpenAI read failed, using rules:', (e as Error).message)
     return rules
