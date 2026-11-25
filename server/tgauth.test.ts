@@ -24,6 +24,8 @@ test('rejects tampered, foreign, stale and empty data', () => {
   assert.equal(miniAppUser(good.replace('6947053595', '1'), TOKEN, now), undefined) // someone else's id
   assert.equal(miniAppUser(sign(fields, '999:other-bot'), TOKEN, now), undefined) // signed for another bot
   assert.equal(miniAppUser(sign({ ...fields, auth_date: String(now - 2 * 86400) }), TOKEN, now), undefined) // two days old
+  assert.equal(miniAppUser(sign({ ...fields, auth_date: String(now - 61 * 60) }), TOKEN, now), undefined) // just over an hour
+  assert.equal(miniAppUser(sign({ ...fields, auth_date: String(now - 59 * 60) }), TOKEN, now), 6947053595)
   assert.equal(miniAppUser('', TOKEN, now), undefined)
   assert.equal(miniAppUser('user=%7B%22id%22%3A1%7D', TOKEN, now), undefined) // no hash at all
 })

@@ -24,15 +24,20 @@ type Deps = {
 const MIN = 60_000
 const LOGIN_MS = 10 * MIN
 const SESSION_MS = 30 * 24 * 60 * MIN
+const MINI_APP_MS = 24 * 60 * MIN
 
 // The phone is usually on the same Wi-Fi, so a private LAN address beats e.g. Tailscale's 100.x.
 const ips = () => Object.values(networkInterfaces()).flat().flatMap(i => (i && i.family === 'IPv4' && !i.internal ? [i.address] : []))
 const lanIp = () => ips().find(a => /^(192\.168|10|172\.(1[6-9]|2\d|3[01]))\./.test(a)) ?? ips()[0] ?? 'localhost'
 export const base = () => process.env.PUBLIC_URL?.replace(/\/$/, '') ?? `http://${lanIp()}:${process.env.PORT ?? 8787}`
 
+const dropExpired = (now = Date.now()) => {
+  for (const [k, s] of Object.entries(db.sessions)) if (s.expires < now) delete db.sessions[k]
+}
+
 export function loginLink(ownerId: number): string {
   const now = Date.now()
-  for (const [k, s] of Object.entries(db.sessions)) if (s.expires < now) delete db.sessions[k]
+  dropExpired(now)
   const token = crypto.randomUUID()
   db.sessions[token] = { ownerId, expires: now + LOGIN_MS, login: true }
   save()
@@ -118,8 +123,10 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, url: U
     const userId = miniAppUser(String((await readBody(req)).initData ?? ''), process.env.TELEGRAM_BOT_TOKEN ?? '')
     if (!userId) return json(res, 401, { error: 'Telegram sign-in failed. Close and reopen Booked from the bot.' })
     if (!db.biz[userId]) return json(res, 403, { error: 'This Telegram account has no Booked business yet. Send /start setup to the bot.' })
+    // Every open of the Mini App signs in afresh, so its sessions only need to outlast one open.
+    dropExpired()
     const sid = crypto.randomUUID()
-    db.sessions[sid] = { ownerId: userId, expires: Date.now() + SESSION_MS }
+    db.sessions[sid] = { ownerId: userId, expires: Date.now() + MINI_APP_MS }
     save()
     return json(res, 200, { sid })
   }

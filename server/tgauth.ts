@@ -3,7 +3,8 @@
 // https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app
 import { createHmac, timingSafeEqual } from 'node:crypto'
 
-const MAX_AGE_S = 24 * 60 * 60
+// The page swaps initData for a session as soon as it opens, so a leaked copy is only good briefly.
+const MAX_AGE_S = 60 * 60
 
 // The Telegram user id in a genuine, recent initData string; undefined otherwise.
 export function miniAppUser(initData: string, botToken: string, nowS = Date.now() / 1000): number | undefined {

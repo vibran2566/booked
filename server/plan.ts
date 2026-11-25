@@ -78,7 +78,7 @@ export async function planRequest(o: {
 
 export type Option = { id: string; label: string }
 const NOTE: Partial<Record<Asked['why'], string>> = { taken: 'is taken', past: 'has passed', 'too soon': 'is too soon', closed: 'is outside hours' }
-type CardReq = { intent: Intent; slots: number[]; already?: boolean; asked?: Asked; proposal?: Proposal }
+type CardReq = { intent: Intent; slots: number[]; already?: boolean; asked?: Asked; proposal?: Proposal; picked?: number }
 
 // The card's rows (at most 5, so the list never scrolls) and a one-line note on
 // why the time they asked for isn't among them.
@@ -88,6 +88,9 @@ export function card(r: CardReq, appt: Interval | undefined, now: number): { not
   const notes: string[] = []
   if (p?.yes && appt) options.push({ id: `slot:${p.start}`, label: `Move to ${label(p.start, now)} (they said yes)` })
   else {
+    // A plain-bot customer tapped one of the offered times: confirming it is one tap.
+    const picked = r.picked && r.picked > now && r.slots.includes(r.picked) ? r.picked : undefined
+    if (picked) options.push({ id: `slot:${picked}`, label: `${r.intent === 'move' ? 'Move to' : 'Book'} ${label(picked, now)} (they picked)` })
     if (p && appt) notes.push(`Said no to ${label(p.start, now)}`)
     const a = r.asked
     const why = a && (a.start <= now ? 'has passed' : NOTE[a.why])
@@ -95,7 +98,7 @@ export function card(r: CardReq, appt: Interval | undefined, now: number): { not
     if (a && !why) options.push({ id: `slot:${a.start}`, label: `${label(a.start, now)} (${a.why})` })
     else if (a) notes.push(`${label(a.start, now)} ${why}`)
     if ((r.intent === 'book' || r.intent === 'move') && !options.length && !r.slots.some(t => t > now)) notes.push('No free times found')
-    const slots = r.slots.filter(t => t > now).slice(0, r.already ? 2 : 3)
+    const slots = r.slots.filter(t => t > now && t !== picked).slice(0, (r.already ? 2 : 3) - (picked ? 1 : 0))
     options.push(...slots.map(t => ({ id: `slot:${t}`, label: label(t, now) })))
     if (r.intent === 'cancel' && appt) options.push({ id: 'cancel', label: `Cancel ${label(appt.start, now)}` })
     if (r.already && appt) options.unshift({ id: 'confirm', label: `Already booked ${label(appt.start, now)}` })

@@ -103,16 +103,46 @@ dialog .stack { display: grid; gap: 14px; }
 
 .signin { margin-top: 18vh; text-align: center; display: grid; gap: 12px; }
 .err { color: var(--danger); }
+
+/* ---------- Inside Telegram only (html.tg, set by the Telegram block in the script) ----------
+   Telegram's own theme colours (it keeps the --tg-theme-* variables current), its safe
+   areas, and no web sign-in. A normal browser never gets the class. */
+html:not(.tg) .tg-only, html.tg .web-only, html.tg #logout { display: none !important; } /* beats the link's inline display */
+html.tg {
+  --bg: var(--tg-theme-secondary-bg-color, var(--tg-theme-bg-color));
+  --card: var(--tg-theme-section-bg-color, var(--tg-theme-bg-color));
+  --raised: var(--card);
+  --text: var(--tg-theme-text-color);
+  /* Telegram's hint colour is too faint for body text, so it is pulled towards the text colour. */
+  --muted: color-mix(in srgb, var(--tg-theme-hint-color) 70%, var(--tg-theme-text-color));
+  --line: var(--tg-theme-section-separator-color, color-mix(in srgb, var(--tg-theme-hint-color) 35%, transparent));
+  --accent: var(--tg-theme-button-color);
+  --accent-ink: var(--tg-theme-button-text-color);
+  --danger: var(--tg-theme-destructive-text-color, #e53935);
+  --soft: color-mix(in srgb, var(--accent) 16%, var(--card));
+  --block: color-mix(in srgb, var(--tg-theme-hint-color) 16%, var(--bg));
+  /* Device insets plus Telegram's own controls (fullscreen), both 0 when Telegram doesn't set them. */
+  --tg-top: calc(var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px));
+  --tg-bottom: calc(var(--tg-safe-area-inset-bottom, 0px) + var(--tg-content-safe-area-inset-bottom, 0px));
+  --tg-left: calc(var(--tg-safe-area-inset-left, 0px) + var(--tg-content-safe-area-inset-left, 0px));
+  --tg-right: calc(var(--tg-safe-area-inset-right, 0px) + var(--tg-content-safe-area-inset-right, 0px));
+}
+html.tg body { padding: var(--tg-top) var(--tg-right) 0 var(--tg-left); }
+html.tg nav { top: var(--tg-top); box-shadow: 0 calc(-1 * var(--tg-top)) 0 var(--bg); } /* covers the inset above the stuck tabs */
+html.tg dialog { padding-bottom: calc(20px + var(--tg-bottom)); }
+html.tg #toast { bottom: calc(16px + var(--tg-bottom)); }
 </style>
 </head>
 <body>
 <div class="wrap">
   <section id="signin" class="signin" hidden>
     <h1>Booked</h1>
+    <p class="tg-only">Booked couldn't open your dashboard.</p>
     <p id="signin-err" class="err" hidden></p>
-    <p>Sign in with the Telegram account your business uses. The Booked bot sends you a link; tap it and you're in.</p>
-    <a id="tg-signin" class="btn primary full" href="https://t.me/bookedhelperbot?start=admin" style="display:grid;place-items:center;text-decoration:none">Sign in with Telegram</a>
-    <p><small style="color:var(--muted)">Or send <b>/admin</b> to the bot yourself. The link works once, for 10 minutes.</small></p>
+    <p class="web-only">Sign in with the Telegram account your business uses. The Booked bot sends you a link; tap it and you're in.</p>
+    <a id="tg-signin" class="btn primary full web-only" href="https://t.me/bookedhelperbot?start=admin" style="display:grid;place-items:center;text-decoration:none">Sign in with Telegram</a>
+    <p class="web-only"><small style="color:var(--muted)">Or send <b>/admin</b> to the bot yourself. The link works once, for 10 minutes.</small></p>
+    <button type="button" class="btn primary full tg-only" id="retry">Retry</button>
   </section>
   <script>
     // The bot's name comes from the server, so a renamed bot still gets the right link.
@@ -265,7 +295,10 @@ $('#list').addEventListener('touchend', e => {
 
 const sheet = $('#sheet')
 sheet.addEventListener('click', e => { if (e.target === sheet) sheet.close() }) // tap outside closes
+let sheetBack = null // what Back does in a sheet opened from another one; null closes the sheet
 function openSheet(title, sub, body) {
+  sheetBack = null
+  tgUi?.sheetOpened()
   sheet.innerHTML = `<div class="head"><div><h2>${esc(title)}</h2>${sub ? `<div class="muted">${esc(sub)}</div>` : ''}</div>
     <button class="x" aria-label="Close" data-close>&times;</button></div><div class="stack">${body}</div>`
   sheet.querySelector('[data-close]').onclick = () => sheet.close()
@@ -308,10 +341,12 @@ async function run(btn, path, body) {
   try {
     const r = await api(path, body)
     sheet.close()
+    tgUi?.haptic('success')
     if (r.pending) undoToast(r.pending)
     else toast(r.toast)
     await load()
   } catch (e) {
+    tgUi?.haptic('error')
     btn.disabled = false
     sheetError(btn, e.message)
   }
@@ -359,6 +394,7 @@ function openMove(a, notify) {
     ${daySelect(Math.max(0, i))}${pickerHtml}
     ${notifyBox(a, notify)}
     <button class="btn primary full" id="go">Move</button>`)
+  sheetBack = () => openAppt(a)
   const p = picker(sheet, { len: () => len(a), skip: a.id })
   const go = sheet.querySelector('#go')
   go.onclick = () => {
@@ -514,12 +550,48 @@ function undoToast(p) {
   btn.hidden = false
   btn.onclick = async () => {
     clearInterval(toastTimer)
+    tgUi?.haptic('undo')
     toast((await api('/api/admin/undo', { id: p.id })).toast)
   }
   el.hidden = false
   tick()
   toastTimer = setInterval(tick, 250)
 }
+
+// ---------- Inside Telegram: theme, Back button, swipes, haptics ----------
+// Every call is checked against the user's Telegram version: older apps lack them.
+const tgUi = TG && (() => {
+  const at = v => TG.isVersionAtLeast(v)
+  const root = document.documentElement
+  root.classList.add('tg')
+  // Date and time pickers follow Telegram's theme, not the phone's.
+  const scheme = () => (root.style.colorScheme = TG.colorScheme)
+  scheme()
+  TG.onEvent('themeChanged', scheme)
+  if (at('6.1')) {
+    TG.setHeaderColor('secondary_bg_color') // matches --bg and follows theme changes
+    TG.setBackgroundColor('secondary_bg_color')
+    // Android's back key and Telegram's Back step back through sheets instead of closing Booked.
+    TG.BackButton.onClick(() => (sheetBack ? sheetBack() : sheet.close()))
+  }
+  if (at('7.10')) TG.setBottomBarColor('secondary_bg_color')
+  sheet.addEventListener('close', () => {
+    if (at('6.1')) TG.BackButton.hide()
+    if (at('7.7')) TG.enableVerticalSwipes()
+  })
+  $('#retry').onclick = () => start()
+  return {
+    sheetOpened() {
+      if (at('6.1')) TG.BackButton.show()
+      if (at('7.7')) TG.disableVerticalSwipes() // scrolling a sheet down must not minimise Booked
+    },
+    haptic(kind) {
+      if (!at('6.1')) return
+      if (kind === 'undo') TG.HapticFeedback.impactOccurred('medium')
+      else TG.HapticFeedback.notificationOccurred(kind)
+    },
+  }
+})()
 
 async function start() {
   if (TG) {
@@ -529,7 +601,8 @@ async function start() {
       SID = (await api('/api/admin/tg', { initData: TG.initData })).sid
       sessionStorage.setItem('booked_sid', SID)
     } catch (e) {
-      return signedOut(e.message)
+      // initData is only good for an hour; a reload after that still has this open's session.
+      if (!SID) return signedOut(e.message)
     }
   }
   const token = new URLSearchParams(location.search).get('login')
