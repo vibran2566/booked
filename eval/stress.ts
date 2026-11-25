@@ -172,7 +172,7 @@ const cases: Case[] = [
   W('free-exact', 'can i come tmrw at 1', { intent: 'book', asked: false, row: /^Tmrw 1:00 PM$/ }),
   W('past-exact', 'can i come at 9 today', { intent: 'book', asked: 'past', note: /^Today 9:00 AM has passed$/, slots: true }),
   { ...W('too-soon', 'can i come at 12', { intent: 'book', asked: 'too soon', note: /^Today 12:00 PM is too soon$/ }), now: day(24, 11, 55) },
-  { ...W('taken-move', 'can i move it to 5 tmrw', { intent: 'move', asked: 'taken', note: /^Tmrw 5:00 PM is taken$/, day: 'Wed' }, booking(25, 12, 0)) },
+  { ...W('taken-move', 'can i move it to 5 tmrw', { intent: 'move', asked: 'taken', note: /^Has Tmrw 12:00 PM · Tmrw 5:00 PM is taken$/, day: 'Wed' }, booking(25, 12, 0)) },
 
   // ----- "change me to X", same-day moves, very short messages -----
   W('change-me', 'change me to 2 tmrw', { intent: 'move', day: 'Wed', near: '14:00' }, booking(25, 16, 30)),
@@ -241,9 +241,9 @@ async function one(c: Case) {
   if (e.already !== undefined && !!plan?.already !== e.already) problems.push(`already=${!!plan?.already}`)
   if (e.asked !== undefined && (plan?.asked?.why ?? false) !== e.asked) problems.push(`asked ${plan?.asked?.why ?? 'none'}, wanted ${e.asked || 'none'}`)
   const shown = plan ? cardText(plan.full, plan.gist) : ''
-  // What the glasses would draw: the note line and the rows above "Busy".
+  // What the glasses would draw: the note line and the rows answering this message (not the fixed ones every card has).
   const drawn = plan && card(plan, c.booking, now)
-  const rows = drawn ? drawn.options.filter(o => o.id !== 'busy' && o.id !== 'skip').map(o => o.label) : []
+  const rows = drawn ? drawn.options.filter(o => !['busy', 'later', 'info', 'thanks'].includes(o.id)).map(o => o.label) : []
   if (e.row && !e.row.test(rows[0] ?? '')) problems.push(`first row "${rows[0] ?? ''}", wanted ${e.row}`)
   if (e.note && !e.note.test(drawn?.note ?? '')) problems.push(`note "${drawn?.note ?? ''}", wanted ${e.note}`)
   return { c, shown, intent, rows, note: drawn?.note, problems }
@@ -255,7 +255,7 @@ for (let i = 0; i < run.length; i += 6) results.push(...(await Promise.all(run.s
 const lines = results.map(r => {
   const msgs = r.c.msgs.map(m => (m.length > 60 ? m.slice(0, 57) + '...' : m)).join(' | ')
   const out = `${r.intent}${r.note ? ` [${r.note}]` : ''}${r.rows.length ? ': ' + r.rows.join(' | ') : ''}`
-  const shown = r.shown && r.shown !== r.c.msgs.join(' / ') ? `\n        card: "${r.shown.slice(0, 60)}"` : ''
+  const shown = r.shown && r.shown !== `"${r.c.msgs.join(' / ')}"` ? `\n        card: ${r.shown}` : '' // quoted: their words; bare: the gist
   return `${r.problems.length ? 'FAIL' : 'ok  '}  ${r.c.id.padEnd(18)} ${msgs}${shown}\n        -> ${out}${r.problems.length ? `\n        !! ${r.problems.join('; ')}` : ''}${r.c.note ? `\n        note: ${r.c.note}` : ''}`
 })
 const failed = results.filter(r => r.problems.length).length

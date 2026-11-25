@@ -43,7 +43,7 @@ const appts = [
   appt('Ben', 115, dayAt(6, 16)),
 ]
 
-const req = (name: string, chatId: number, text: string, minsAgo: number) => {
+const req = (name: string, chatId: number, text: string, minsAgo: number, gist?: string) => {
   const intent = guessIntent(text)
   const moving = intent === 'move' ? appts.find(a => a.chatId === chatId) : undefined
   const after = moving && /\blater\b/.test(text) ? moving.start + 15 * MIN : undefined
@@ -51,19 +51,20 @@ const req = (name: string, chatId: number, text: string, minsAgo: number) => {
     intent === 'book' || intent === 'move'
       ? freeSlots({ when: parseWhen(text, now), busy: appts.filter(a => a !== moving), hours, slotMin: 45, now, limit: 3, after })
       : []
-  return { id: `r${chatId}`, ownerId, chatId, via: 'business', name, text, at: now - minsAgo * MIN, intent, slots, status: 'new' }
+  return { id: `r${chatId}`, ownerId, chatId, via: 'business', name, text, gist, at: now - minsAgo * MIN, intent, slots, status: 'new' }
 }
 // Answered messages: Telegram lets Booked write only to chats with a customer message in the last 24 h.
 const wrote = (chatId: number, hoursAgo: number) => ({ ...req('', chatId, 'thanks', hoursAgo * 60), id: `w${chatId}`, status: 'done' })
 
 const data = {
-  biz: { [ownerId]: { ownerId, name: "Vibran's Barbershop", connId: 'demo', hours, slotMin: 45 } },
+  biz: { [ownerId]: { ownerId, name: "Vibran's Barbershop", connId: 'demo', hours, slotMin: 45, info: 'Haircut $30 · Skin fade $35 · Beard trim $15 · Kids $20. 12 Main St, next to the bakery.' } },
   reqs: [
     req('Jordan', 201, 'any chance tomorrow after 4?', 9),
-    req('Maria', 102, 'running behind, can we move my appointment to later today?', 6),
+    req('Maria', 102, 'running behind, can we move my appointment to later today?', 6, 'Move to later today?'), // the gist the AI would write
     req('Chris', 105, "so sorry, can't make it tomorrow, need to cancel", 4),
     req('Priya', 202, 'how much is a beard trim?', 2),
-    ...[101, 103, 104, 106, 109, 110, 111, 112, 113, 114].map(c => wrote(c, 3)), // Nina (107) and Ben (115) wrote days ago
+    req('Alex', 103, 'running 10 min late sorry', 1),
+    ...[101, 104, 106, 109, 110, 111, 112, 113, 114].map(c => wrote(c, 3)), // Nina (107) and Ben (115) wrote days ago
   ],
   appts,
   devices: { demo: ownerId },

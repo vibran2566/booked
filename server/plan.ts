@@ -10,7 +10,21 @@ export type Plan = { full: string; intent: Intent; when: When; slots: number[]; 
 // most emoji (checked in the simulator), so cards fall back to the AI's English gist.
 const strip = (s: string) => s.replace(/[\p{Extended_Pictographic}️‍]/gu, '').replace(/\s+/g, ' ').trim()
 const drawable = (s: string) => /^[ -ɏЀ-ӿ‐-‧]*$/.test(s)
-export const cardText = (text: string, gist?: string) => (drawable(strip(text)) ? strip(text) : gist ?? '(message in another language)')
+// Cut at a word, so a card never ends mid-word.
+const cut = (s: string, room: number) => {
+  if (s.length <= room) return s
+  const i = s.lastIndexOf(' ', room - 1)
+  return s.slice(0, i > 0 ? i : room - 1) + '…'
+}
+// What the card shows of their message in `room` characters: their own words in
+// quotes when they fit, else the AI's gist (never quoted: they didn't say it).
+export function cardText(text: string, gist?: string, room = 50): string {
+  const t = strip(text)
+  const g = gist && strip(gist)
+  if (drawable(t) && t.length + 2 <= room) return `"${t}"`
+  if (g && drawable(g)) return cut(g, room)
+  return drawable(t) ? `"${cut(t, room - 2)}"` : '(message in another language)'
+}
 export const cardName = (name: string) => (drawable(strip(name)) && strip(name) ? strip(name) : 'Customer')
 
 const MIN = 60_000
@@ -78,14 +92,19 @@ export async function planRequest(o: {
 
 export type Option = { id: string; label: string }
 const NOTE: Partial<Record<Asked['why'], string>> = { taken: 'is taken', past: 'has passed', 'too soon': 'is too soon', closed: 'is outside hours' }
-type CardReq = { intent: Intent; slots: number[]; already?: boolean; asked?: Asked; proposal?: Proposal }
+type CardReq = { intent: Intent; slots: number[]; already?: boolean; asked?: Asked; proposal?: Proposal; promised?: boolean }
+// Answers per card: with Busy and Later that is 4 rows, leaving the 5th for "Reply by
+// voice", so the list never scrolls (scrolling is slow on the glasses).
+const ANSWERS = 2
 
-// The card's rows (at most 5, so the list never scrolls) and a one-line note on
-// why the time they asked for isn't among them.
-export function card(r: CardReq, appt: Interval | undefined, now: number): { note?: string; options: Option[] } {
+// The card's rows and a one-line note: their current booking when moving, why the
+// time they asked for isn't offered, a reply they were promised.
+// info: the owner has set "Prices & info" in the dashboard.
+export function card(r: CardReq, appt: Interval | undefined, now: number, info = false): { note?: string; options: Option[] } {
   const p = r.proposal
   const options: Option[] = []
   const notes: string[] = []
+  if (r.intent === 'move' && appt) notes.push(`Has ${label(appt.start, now)}`)
   if (p?.yes && appt) options.push({ id: `slot:${p.start}`, label: `Move to ${label(p.start, now)} (they said yes)` })
   else {
     if (p && appt) notes.push(`Said no to ${label(p.start, now)}`)
@@ -95,12 +114,16 @@ export function card(r: CardReq, appt: Interval | undefined, now: number): { not
     if (a && !why) options.push({ id: `slot:${a.start}`, label: `${label(a.start, now)} (${a.why})` })
     else if (a) notes.push(`${label(a.start, now)} ${why}`)
     if ((r.intent === 'book' || r.intent === 'move') && !options.length && !r.slots.some(t => t > now)) notes.push('No free times found')
-    const slots = r.slots.filter(t => t > now).slice(0, r.already ? 2 : 3)
+    const slots = r.slots.filter(t => t > now).slice(0, ANSWERS)
     options.push(...slots.map(t => ({ id: `slot:${t}`, label: label(t, now) })))
     if (r.intent === 'cancel' && appt) options.push({ id: 'cancel', label: `Cancel ${label(appt.start, now)}` })
     if (r.already && appt) options.unshift({ id: 'confirm', label: `Already booked ${label(appt.start, now)}` })
     else if (p && appt && r.intent !== 'cancel' && !options.length) options.push({ id: 'confirm', label: `Keep ${label(appt.start, now)}` })
+    // Questions and "running late sorry": the owner's own text, or a fixed thanks.
+    if (r.intent === 'other') options.push({ id: 'info', label: info ? 'Send prices & info' : 'Add prices in dashboard' }, { id: 'thanks', label: 'Thanks, see you!' })
   }
-  options.push({ id: 'busy', label: 'Busy, reply later' }, { id: 'skip', label: 'Skip' })
+  if (r.promised) notes.push('Promised a reply')
+  // Busy messages them and brings the card back later; Later sends nothing.
+  options.splice(ANSWERS, Infinity, { id: 'busy', label: 'Busy, reply later' }, { id: 'later', label: 'Later, no message' })
   return { note: notes.join(' · ') || undefined, options }
 }

@@ -99,16 +99,16 @@ test('askedTime says why an exact time is not a normal slot', () => {
   assert.equal(q({ days: [at(28, 0), at(29, 0), at(30, 0)], atMin: 14 * 60 }, at(28, 15)), undefined)
 })
 
-test('card: asked-time row or note, proposal answers, never more than 5 rows', () => {
+test('card: asked-time row or note, proposal answers, never more than 4 rows (the 5th is voice)', () => {
   const appt = { start: at(26, 15, 45), end: at(26, 16, 30) }
   const slots = [at(26, 18, 15), at(26, 18), at(26, 17, 45)]
   const labels = (c: ReturnType<typeof card>) => c.options.map(o => o.label)
   const late = card({ intent: 'move', slots, asked: { start: at(25, 19), why: 'after hours' } }, appt, now)
-  assert.deepEqual(labels(late), ['Today 7:00 PM (after hours)', 'Tmrw 6:15 PM', 'Tmrw 6:00 PM', 'Tmrw 5:45 PM', 'Busy, reply later', 'Skip'])
+  assert.deepEqual(labels(late), ['Today 7:00 PM (after hours)', 'Tmrw 6:15 PM', 'Busy, reply later', 'Later, no message'])
   assert.equal(late.options[0].id, `slot:${at(25, 19)}`)
   assert.equal(card({ intent: 'book', slots, asked: { start: at(26, 14), why: 'taken' } }, undefined, now).note, 'Tmrw 2:00 PM is taken')
   const yes = card({ intent: 'move', slots: [at(26, 13)], proposal: { start: at(26, 13), yes: true } }, appt, now)
-  assert.deepEqual(labels(yes), ['Move to Tmrw 1:00 PM (they said yes)', 'Busy, reply later', 'Skip'])
+  assert.deepEqual(labels(yes), ['Move to Tmrw 1:00 PM (they said yes)', 'Busy, reply later', 'Later, no message'])
   const no = card({ intent: 'other', slots: [], proposal: { start: at(26, 13), yes: false } }, appt, now)
   assert.equal(no.note, 'Said no to Tmrw 1:00 PM')
   assert.deepEqual(no.options[0], { id: 'confirm', label: 'Keep Tmrw 3:45 PM' })

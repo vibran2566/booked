@@ -109,7 +109,8 @@ async function onCustomer(biz: Biz, chatId: number, via: Req['via'], name: strin
   // Customer texts stay out of the log: only what Booked made of them.
   if (!plan) return console.log(`[${biz.name}] message (${text.length} chars) -> ack, not shown`)
   const { full, intent, slots, already, gist, asked, proposal } = plan
-  if (prev) Object.assign(prev, { text: full, at: Date.now(), intent, slots, already, gist, asked, proposal })
+  // A snoozed request they write to again is back on the glasses at once.
+  if (prev) Object.assign(prev, { text: full, at: Date.now(), intent, slots, already, gist, asked, proposal, snooze: undefined })
   else db.reqs.push({ id: id(), ownerId: biz.ownerId, chatId, via, name, text: full, at: Date.now(), intent, slots, already, gist, asked, proposal, status: 'new' })
   save()
   console.log(`[${biz.name}] message (${text.length} chars) -> ${intent}, ${slots.length} slots`)
@@ -268,7 +269,9 @@ async function onUpdate(u: any) {
     const biz = await bizForConnection(bm.business_connection_id)
     if (!biz) return
     if (bm.from?.id === biz.ownerId) {
-      // The owner (or Booked as the owner) answered in this chat: nothing left to show on the glasses.
+      // Booked's own replies come back here too; they never close a request ("Busy" keeps it, snoozed).
+      if (bm.sender_business_bot) return
+      // The owner answered in this chat: nothing left to show on the glasses.
       for (const r of db.reqs) if (r.ownerId === biz.ownerId && r.chatId === bm.chat.id && r.status === 'new') r.status = 'done'
       save()
       return
@@ -334,8 +337,9 @@ function friendly(e: unknown): string {
 // shortcut: held actions live in memory, so a server restart during the 5 s drops them (nothing is sent); persist them if restarts become common.
 function hold(ownerId: number, label: string, reqId: string | undefined, run: () => Promise<string>) {
   const p: Pending = { id: id(), ownerId, reqId, label, sendAt: Date.now() + UNDO_MS, run }
+  // Stays in `pending` while it runs, so the glasses see the result and the end of
+  // the hold together and don't move on to the next card before the result shows.
   p.timer = setTimeout(async () => {
-    pending.delete(p.id)
     let text: string
     try {
       text = await p.run()
@@ -344,6 +348,7 @@ function hold(ownerId: number, label: string, reqId: string | undefined, run: ()
       text = friendly(e)
     }
     notices.set(ownerId, { text, at: Date.now() })
+    pending.delete(p.id)
   }, UNDO_MS)
   pending.set(p.id, p)
   return { id: p.id, label, sendAt: p.sendAt }
@@ -351,7 +356,7 @@ function hold(ownerId: number, label: string, reqId: string | undefined, run: ()
 
 function undo(ownerId: number, pendingId: string): string {
   const p = pending.get(pendingId)
-  if (!p || p.ownerId !== ownerId) return 'Too late to undo'
+  if (!p || p.ownerId !== ownerId || Date.now() >= p.sendAt) return 'Too late to undo'
   clearTimeout(p.timer)
   pending.delete(pendingId)
   return 'Undone'
@@ -363,10 +368,31 @@ function describe(ownerId: number, reqId: string, option: string): string | unde
   if (!req) return undefined
   const name = cardName(req.name)
   if (option === 'busy') return `Busy reply to ${name}`
+  if (option === 'info') return `Sending prices & info to ${name}`
+  if (option === 'thanks') return `Thanking ${name}`
   if (option === 'cancel') return `Cancelling ${name}`
   if (option === 'confirm') return `Confirming ${name}`
   const start = Number(option.startsWith('slot:') && option.slice(5))
   if (offered(req, start, Date.now())) return `${req.intent === 'move' ? 'Moving' : 'Booking'} ${name} ${label(start, Date.now())}`
+}
+
+// The waiting requests as cards, in the order the glasses show them: oldest first,
+// and "Later" puts one behind everything before it. Ones held for undo are left out;
+// snoozed ones (after "Busy") carry `snooze`, and only the dashboard shows them.
+function cards(ownerId: number, now = Date.now()) {
+  const held = new Set([...pending.values()].filter(p => p.ownerId === ownerId).map(p => p.reqId))
+  const info = !!db.biz[ownerId].info
+  const order = (r: Req) => Math.max(r.at, r.queued ?? 0)
+  return db.reqs
+    .filter(r => r.ownerId === ownerId && r.status === 'new' && !held.has(r.id))
+    .sort((a, b) => order(a) - order(b))
+    .map(r => {
+      const name = cardName(r.name)
+      // The glasses line is "Maria · 6m: <text>", about 58 characters.
+      const text = cardText(r.text, r.gist, Math.max(20, 50 - name.length))
+      const snooze = r.snooze && r.snooze > now ? r.snooze : undefined
+      return { id: r.id, name, text, full: r.text, gist: r.gist, at: r.at, intent: r.intent, snooze, ...card(r, upcoming(ownerId, r.chatId), now, info) }
+    })
 }
 
 function state(ownerId: number) {
@@ -378,13 +404,8 @@ function state(ownerId: number) {
   const next = people.find(a => a.start > now)
   const walkIn = walkInSlot([...mine, ...proposalBusy(mine, now)], biz.hours, biz.slotMin, now)
   const lateTo = lateList(mine, now)
-  const held = [...pending.values()].filter(p => p.ownerId === ownerId)
-  const heldReqs = new Set(held.map(p => p.reqId))
-  const latest = held.sort((a, b) => b.sendAt - a.sendAt)[0]
-  const requests = db.reqs
-    .filter(r => r.ownerId === ownerId && r.status === 'new' && !heldReqs.has(r.id))
-    .sort((a, b) => a.at - b.at)
-    .map(r => ({ id: r.id, name: cardName(r.name), text: cardText(r.text, r.gist), intent: r.intent, ...card(r, upcoming(ownerId, r.chatId), now) }))
+  const latest = [...pending.values()].filter(p => p.ownerId === ownerId).sort((a, b) => b.sendAt - a.sendAt)[0]
+  const requests = cards(ownerId, now).filter(r => !r.snooze)
   return {
     name: biz.name,
     now: cur && { name: cardName(cur.name), until: hm(cur.end) },
@@ -432,7 +453,11 @@ async function answer(req: Req, option: string): Promise<string> {
     return toast
   }
 
-  if (option === 'skip') return finish('Skipped')
+  if (option === 'skip') return finish('Dismissed')
+  if (option === 'later') {
+    req.queued = Date.now()
+    return reopen(`${cardName(req.name)} saved for later`)
+  }
 
   if (option === 'confirm' && appt) {
     // "Keep" after they turned down our proposed move, else "Already booked".
@@ -441,10 +466,24 @@ async function answer(req: Req, option: string): Promise<string> {
     return finish(`Confirmed ${req.name} ${label(appt.start, Date.now())}`)
   }
 
+  // The promise ("I'll get back to you by 12:10") brings the card back when the
+  // current client is done, or in 30 min.
   if (option === 'busy') {
     const cur = booked(ownerId).find(a => a.start <= Date.now() && a.end > Date.now())
     await send(biz, req.chatId, req.via, say({ k: 'busy', until: cur?.end }))
-    return finish('Sent: busy')
+    Object.assign(req, { snooze: cur?.end ?? Date.now() + 30 * MIN, promised: true })
+    return reopen(`Sent: busy. Back at ${hm(req.snooze!)}`)
+  }
+
+  // Owner-written text, sent word for word: the model never writes a reply.
+  if (option === 'info') {
+    if (!biz.info) return reopen('Add prices & info in the dashboard first')
+    await send(biz, req.chatId, req.via, biz.info)
+    return finish(`Sent prices & info to ${req.name}`)
+  }
+  if (option === 'thanks') {
+    await send(biz, req.chatId, req.via, say({ k: 'thanks' }))
+    return finish(`Thanked ${req.name}`)
   }
 
   // Cancel messages the customer first and only then changes the calendar, so a
@@ -492,6 +531,17 @@ async function answer(req: Req, option: string): Promise<string> {
   })
   if (biz.google) a.gid = await googleInsert(biz, summary, start, end).catch(e => (console.warn('Google insert failed:', e.message), undefined))
   return finish(`Booked ${req.name} ${label(start, Date.now())}`)
+}
+
+// One card option, picked on the glasses or in the dashboard. Anything that messages
+// the customer is held UNDO_MS; the rest happens at once.
+async function choose(ownerId: number, reqId: string, option: string): Promise<{ toast: string } | { pending: ReturnType<typeof hold> }> {
+  // A second tap (or request) while one action for this card is held would answer the customer twice.
+  if ([...pending.values()].some(p => p.ownerId === ownerId && p.reqId === reqId)) return { toast: 'Already sending' }
+  if (option === 'skip' || option === 'later' || (option === 'info' && !db.biz[ownerId].info)) return { toast: await act(ownerId, reqId, option) }
+  const what = describe(ownerId, reqId, option)
+  if (!what) return { toast: db.reqs.some(r => r.id === reqId && r.ownerId === ownerId && r.status === 'new') ? "That time isn't offered" : 'Already handled' }
+  return { pending: hold(ownerId, what, reqId, () => act(ownerId, reqId, option)) }
 }
 
 // Tells each customer their own shifted time. Customers Booked can't message are
@@ -683,7 +733,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (url.pathname === '/privacy') return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(await readFile('web/privacy.html'))
-    if (url.pathname === '/admin' || url.pathname.startsWith('/api/admin/')) return admin(req, res, url, { busyTimes, send, hold, undo, notices, reach: reachOf })
+    if (url.pathname === '/admin' || url.pathname.startsWith('/api/admin/')) return admin(req, res, url, { busyTimes, send, hold, undo, notices, reach: reachOf, cards, choose })
     if (!url.pathname.startsWith('/api/')) return serveApp(url.pathname, res)
 
     const ownerId = db.devices[(req.headers.authorization ?? '').replace(/^Bearer /, '')]
@@ -692,13 +742,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/state') return json(res, 200, state(ownerId))
     if (url.pathname === '/api/act' && req.method === 'POST') {
       const b = await readBody(req)
-      const [reqId, option] = [String(b.id), String(b.option)]
-      // A second tap (or request) while one action for this card is held would answer the customer twice.
-      if ([...pending.values()].some(p => p.ownerId === ownerId && p.reqId === reqId)) return json(res, 200, { toast: 'Already sending' })
-      if (option === 'skip') return json(res, 200, { toast: await act(ownerId, reqId, option) }) // sends nothing
-      const what = describe(ownerId, reqId, option)
-      if (!what) return json(res, 200, { toast: db.reqs.some(r => r.id === reqId && r.ownerId === ownerId && r.status === 'new') ? "That time isn't offered" : 'Already handled' })
-      return json(res, 200, { pending: hold(ownerId, what, reqId, () => act(ownerId, reqId, option)) })
+      return json(res, 200, await choose(ownerId, String(b.id), String(b.option)))
     }
     if (url.pathname === '/api/late' && req.method === 'POST') {
       const b = await readBody(req)

@@ -19,6 +19,8 @@ type Deps = {
   undo: (ownerId: number, pendingId: string) => string
   notices: Map<number, { text: string; at: number }>
   reach: (a: Appt) => Reach // whether Booked can message this booking's customer now
+  cards: (ownerId: number) => object[] // the waiting requests with the glasses card's options
+  choose: (ownerId: number, reqId: string, option: string) => Promise<object> // picks one, as the glasses do
 }
 
 const MIN = 60_000
@@ -176,13 +178,13 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, url: U
         .filter(a => a.ownerId === ownerId && a.status === 'booked' && a.end > days[0] && a.start < days[14])
         .sort((x, y) => x.start - y.start)
         .map(a => ({ id: a.id, name: a.name, start: a.start, end: a.end, block: a.kind === 'block', chat: !!a.chatId, reach: deps.reach(a) })),
-      reqs: db.reqs
-        .filter(r => r.ownerId === ownerId && r.status === 'new')
-        .sort((x, y) => x.at - y.at)
-        .map(r => ({ id: r.id, name: r.name, text: r.text, gist: r.gist, intent: r.intent, at: r.at, slots: r.slots })),
+      reqs: deps.cards(ownerId),
+      info: biz.info ?? '',
       notice: deps.notices.get(ownerId),
     })
   }
+
+  if (path === '/api/admin/act' && post) return json(res, 200, await deps.choose(ownerId, String(b.id), String(b.option)))
 
   if (path === '/api/admin/settings' && post) {
     const name = str(b.name, 60, 'name')
@@ -196,6 +198,9 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, url: U
       return { open, close }
     }) as ({ open: number; close: number } | null)[]
     const open = hours.flatMap((h, d) => (h ? [{ d, ...h }] : []))
+    const info = typeof b.info === 'string' ? b.info.trim() : ''
+    if (info.length > 600) throw fail(400, 'Keep prices & info under 600 characters')
+    biz.info = info || undefined
     biz.name = name
     biz.slotMin = slotMin
     // open/close stay the widest span so anything that ignores byDay still sees sensible hours.

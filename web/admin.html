@@ -20,7 +20,7 @@
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-button, input, select { font: inherit; color: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 [hidden] { display: none !important; }
@@ -71,11 +71,14 @@ nav { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 8px 
 .req { display: grid; gap: 6px; }
 .req .top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
 .req q { overflow-wrap: anywhere; }
+#reqs { align-content: start; } /* one card doesn't stretch to the list's min-height */
+.opts { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 6px; margin-top: 4px; }
+.opts .btn { min-height: 44px; padding: 8px 12px; text-align: left; }
 .badge { display: inline-block; font-size: 13px; font-weight: 600; padding: 2px 8px; border-radius: 99px; background: var(--soft); color: var(--text); }
 
 form { display: grid; gap: 14px; padding-bottom: 96px; }
 label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; font-weight: 600; font-size: 15px; }
-input[type=text], input[type=number], input[type=time], select { min-height: 48px; width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); font-weight: 400; font-size: 16px; }
+input[type=text], input[type=number], input[type=time], select, textarea { min-height: 48px; width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); font-weight: 400; font-size: 16px; }
 .check { display: flex; align-items: center; gap: 10px; font-weight: 400; min-height: 44px; }
 .check input { width: 22px; height: 22px; accent-color: var(--accent); flex: none; }
 .check:has(input:disabled) { color: var(--muted); }
@@ -141,7 +144,7 @@ dialog .stack { display: grid; gap: 14px; }
       </section>
 
       <section id="requests" hidden>
-        <p class="muted">Messages waiting for you. Answer them on your glasses.</p>
+        <p class="muted">Messages waiting for you. Answer them here or on your glasses; each reply waits 5 seconds so you can undo it.</p>
         <div class="list" id="reqs"></div>
       </section>
 
@@ -149,6 +152,8 @@ dialog .stack { display: grid; gap: 14px; }
         <form id="form">
           <label>Business name <input type="text" name="bizname" maxlength="60" required autocomplete="organization"></label>
           <label>Appointment length (minutes) <input type="number" name="slotMin" min="5" max="480" step="5" required inputmode="numeric"></label>
+          <label>Prices &amp; info <textarea name="info" maxlength="600" rows="4" placeholder="Haircut $30 · Fade $35 · Beard trim $15. 12 Main St."></textarea>
+            <small class="muted" style="font-weight:400">Sent word for word when you tap "Send prices &amp; info" on a question.</small></label>
           <div>
             <div style="font-weight:600;font-size:15px;margin-bottom:6px">Opening hours</div>
             <div class="hours" id="hours"></div>
@@ -415,19 +420,37 @@ const ago = t => {
   return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`
 }
 
+// The same options as the glasses card, through the same server path.
 function renderReqs() {
   const n = S.reqs.length
   document.querySelector('[data-tab=requests]').textContent = n ? `Requests (${n})` : 'Requests'
   $('#reqs').innerHTML = n
     ? S.reqs.map(r => `<div class="card req">
         <div class="top"><b>${esc(r.name)}</b><span class="muted">${ago(r.at)}</span></div>
-        <q>${esc(r.text)}</q>
-        ${r.gist && r.gist !== r.text ? `<span class="muted">${esc(r.gist)}</span>` : ''}
+        <q>${esc(r.full)}</q>
+        ${r.gist && r.gist !== r.full ? `<span class="muted">${esc(r.gist)}</span>` : ''}
         <div><span class="badge">${INTENT[r.intent] || 'Message'}</span></div>
-        ${r.slots.length ? `<span class="muted">Offering ${r.slots.map(t => esc(fmt(t, { weekday: 'short', hour: 'numeric', minute: '2-digit' }))).join(', ')}</span>` : ''}
+        ${r.note ? `<span class="muted">${esc(r.note)}</span>` : ''}
+        ${r.snooze ? `<span class="muted">Back on your glasses at ${esc(hm(r.snooze))}</span>` : ''}
+        <div class="opts">${[...r.options, { id: 'skip', label: 'Dismiss, no message' }].map(o =>
+          `<button class="btn" data-id="${esc(r.id)}" data-opt="${esc(o.id)}">${esc(o.label)}</button>`).join('')}</div>
       </div>`).join('')
     : '<p class="empty">No messages waiting.</p>'
 }
+$('#reqs').addEventListener('click', async e => {
+  const b = e.target.closest('button[data-opt]')
+  if (!b) return
+  b.disabled = true
+  try {
+    const r = await api('/api/admin/act', { id: b.dataset.id, option: b.dataset.opt })
+    if (r.pending) undoToast(r.pending)
+    else toast(r.toast)
+    await load()
+  } catch (err) {
+    b.disabled = false
+    toast(err.message)
+  }
+})
 
 // ---------- Settings ----------
 
@@ -435,6 +458,7 @@ function renderSettings() {
   const f = $('#form')
   f.bizname.value = S.name
   f.slotMin.value = S.slotMin
+  f.info.value = S.info
   $('#hours').innerHTML = ORDER.map(d => {
     const h = S.week[d]
     return `<div class="hour" data-d="${d}">
@@ -460,7 +484,7 @@ $('#form').addEventListener('submit', async e => {
     if (on.checked) week[row.dataset.d] = { open: fromInput(open.value), close: fromInput(close.value) }
   }
   try {
-    toast((await api('/api/admin/settings', { name: f.bizname.value, slotMin: Number(f.slotMin.value), week })).toast)
+    toast((await api('/api/admin/settings', { name: f.bizname.value, slotMin: Number(f.slotMin.value), info: f.info.value, week })).toast)
     await load()
     renderSettings()
   } catch (err) {

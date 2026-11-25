@@ -9,6 +9,7 @@ export type Biz = {
   google?: { refresh: string; calendarId: string }
   hours: Hours
   slotMin: number
+  info?: string // "Prices & info": the owner's own text, sent word for word to questions
 }
 export type Req = {
   id: string
@@ -24,6 +25,9 @@ export type Req = {
   gist?: string // short English summary, shown when the glasses can't draw the text
   asked?: Asked // the exact time they asked for, when it isn't a normal free slot
   proposal?: { start: number; yes: boolean } // their answer to a move the owner proposed
+  queued?: number // when the owner tapped "Later": it waits behind everything that came before
+  snooze?: number // hidden from the glasses until then (after "Busy, reply later")
+  promised?: boolean // the customer was told the owner will get back to them
   status: 'new' | 'done'
 }
 export type Appt = {

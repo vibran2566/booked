@@ -14,6 +14,7 @@ export type Msg =
   | { k: 'ownerMove'; start: number } // the owner moved them (dashboard, already agreed)
   | { k: 'ask'; name: string; from: number; to: number } // owner asks them to move
   | { k: 'late'; start: number; minutes: number } // owner is running late
+  | { k: 'thanks' } // acknowledges a message that needs no answer ("running 10 min late sorry")
 
 const MIN = 60_000
 const hm = (t: number) => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
@@ -37,5 +38,6 @@ export function say(m: Msg, now = Date.now()): string {
       return `Hi ${m.name}, could we move your appointment from ${when(m.from)} to ${to}? Reply yes, or tell me a time that works.`
     }
     case 'late': return `Running about ${m.minutes} min late, sorry! See you around ${hm(m.start + m.minutes * MIN)}.`
+    case 'thanks': return 'Thanks, see you soon!'
   }
 }

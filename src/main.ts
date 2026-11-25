@@ -19,7 +19,8 @@ if (API) document.querySelectorAll<HTMLAnchorElement>('a[href^="/"]').forEach(a 
 fetch(`${API}/api/bot`).then(r => r.json()).then(j => { document.querySelector<HTMLAnchorElement>('#bot')!.href = `https://t.me/${j.bot}?start=setup` }).catch(() => {})
 
 type Option = { id: string; label: string }
-type Request = { id: string; name: string; text: string; intent: string; options: Option[]; note?: string }
+// text: their words in quotes, or the AI's gist when they don't fit one line; at: their last message.
+type Request = { id: string; name: string; text: string; at: number; intent: string; options: Option[]; note?: string }
 // Whether Booked can message a customer: none = no Telegram chat (added by hand),
 // old = no message from them in 24 h, so Telegram won't let Booked write.
 type Reach = 'ok' | 'none' | 'old'
@@ -95,6 +96,7 @@ let toastUntil = 0
 let lastNotice = -1
 let busy = false
 let fails = 0 // polls in a row that failed
+let auto = false // an answer is on its way: open the next card once its result showed, unless the owner taps first
 
 const noText = (r: Reach, name: string) => (r === 'none' ? `${name} has no Telegram chat (added by you)` : `Can't text ${name} from Booked (no message in 24 h)`)
 
@@ -112,9 +114,9 @@ async function show(next: Screen, page: { textObject?: TextContainerProperty[]; 
   screen = next
 }
 
-function flash(message: string) {
+function flash(message: string, ms = 4000) {
   toast = message
-  toastUntil = Date.now() + 4000
+  toastUntil = Date.now() + ms
 }
 
 async function refresh() {
@@ -124,11 +126,11 @@ async function refresh() {
   // A held action just went out (or failed): say so once. Results from before the
   // app opened (lastNotice still -1) are not news.
   const at = state.notice?.at ?? 0
-  if (lastNotice >= 0 && at > lastNotice) flash(state.notice!.text)
+  if (lastNotice >= 0 && at > lastNotice) flash(state.notice!.text, auto ? 2500 : 4000) // shorter when the next card waits
   lastNotice = Math.max(lastNotice, at)
 }
 
-// ---------- Home: one or two quiet lines; a tap brings up the buttons ----------
+// ---------- Home: one or two quiet lines; a tap opens the oldest request, or the buttons ----------
 
 function status(s: State): string {
   return fails >= 2 ? `${line(s)} · offline` : line(s)
@@ -163,7 +165,7 @@ async function renderHome() {
   statusShown = content
 }
 
-// The buttons, shown only after a tap on home; double-tap goes back to the quiet view.
+// The buttons: a tap on home with nothing waiting, or a double-tap on a card. Double-tap goes back to the quiet view.
 async function openMenu() {
   if (!state) return
   const n = state.requests.length
@@ -177,17 +179,21 @@ async function openMenu() {
 }
 
 // ---------- Request card ----------
-// The asked time if the owner can still take it, up to three times (or a cancel /
-// already booked / keep), then "Busy": at most 5 rows. The list is sized to fit
-// every row, so it never scrolls (scrolling is slow on the glasses).
+// Up to two answers (times, cancel, prices...), "Busy" and "Later": the server's
+// card() keeps it to at most 5 rows. The list is sized to fit every row, so it
+// never scrolls (scrolling is slow on the glasses).
+
+const age = (at: number) => {
+  const m = Math.floor((Date.now() + skew - at) / 60_000)
+  return m < 1 ? 'now' : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`
+}
 
 async function openRequest(r: Request) {
   open = r
-  const actions = r.options.filter(o => o.id !== 'busy' && o.id !== 'skip')
-  rows = actions.length ? [...actions, ...r.options.filter(o => o.id === 'busy')] : r.options
-  const msg = `${r.name}: "${r.text}"`
-  const line = msg.length > 58 ? msg.slice(0, 55) + '..."' : msg
-  // A note ("Tmrw 2:00 PM is taken") takes a second line; 5 rows still fit below it (74 + 5 * 42 <= 288).
+  rows = r.options
+  // The server sized r.text so "Maria · 6m: <text>" fits one line.
+  const line = `${r.name} · ${age(r.at)}: ${r.text}`
+  // A note ("Has Today 12:00 PM") takes a second line; 5 rows still fit below it (74 + 5 * 42 <= 288).
   const head = r.note ? 74 : 40
   await show('request', {
     textObject: [text(1, 'msg', 0, head, r.note ? `${line}\n${r.note}` : line)],
@@ -292,10 +298,13 @@ const typeOf = (e?: { eventType?: OsEventTypeList }) => (e ? (e.eventType ?? OsE
 async function onEvent(e: EvenHubEvent) {
   const types = [typeOf(e.sysEvent), typeOf(e.textEvent), typeOf(e.listEvent)]
   if (busy) return
+  const { CLICK_EVENT, DOUBLE_CLICK_EVENT, SCROLL_TOP_EVENT, SCROLL_BOTTOM_EVENT, LONG_PRESS_EVENT } = OsEventTypeList
+  if (types.some(t => t !== null && [CLICK_EVENT, DOUBLE_CLICK_EVENT, SCROLL_TOP_EVENT, SCROLL_BOTTOM_EVENT, LONG_PRESS_EVENT].includes(t))) auto = false // the owner took over
 
   if (types.includes(OsEventTypeList.DOUBLE_CLICK_EVENT)) {
-    // Back one level; from home, exit.
+    // Back one level; from home, exit. A card goes to the menu (home taps open cards while requests wait).
     if (screen === 'home' || screen === 'pair') await bridge.shutDownPageContainer(1)
+    else if (screen === 'request') await openMenu()
     else if (screen === 'menu') await renderHome()
     else if (screen === 'day') await openDays()
     else if (screen === 'appt') await openDay(day)
@@ -303,14 +312,15 @@ async function onEvent(e: EvenHubEvent) {
     else await renderHome()
     return
   }
-  // Home is a text view: a tap undoes the held action, or brings up the buttons.
+  // Home is a text view: a tap undoes the held action, else opens the oldest request, else the menu.
   if (screen === 'home' && types.includes(OsEventTypeList.CLICK_EVENT)) {
     busy = true
     try {
       if (state && undoable(state)) {
         flash((await api<{ toast: string }>('/api/undo', { id: state.pending!.id })).toast)
         await refresh()
-      } else return void (await openMenu())
+      } else if (state?.requests[0]) return void (await openRequest(state.requests[0]))
+      else return void (await openMenu())
     } catch (err) {
       flash(plain(err, 'undone'))
     } finally {
@@ -335,8 +345,17 @@ async function onEvent(e: EvenHubEvent) {
       if (opt.id === 'lateAll') return void (await openLate('all', `everyone left today (${state?.lateAll})`))
     } else if (screen === 'request' && open) {
       // Held for 5 s on the server; home shows the countdown, and a tap undoes it.
-      const r = await api<{ toast?: string }>('/api/act', { id: open.id, option: opt.id })
+      // Then the next card opens by itself (see the ticker below).
+      const was = open.id
+      const r = await api<{ toast?: string; pending?: object }>('/api/act', { id: was, option: opt.id })
       open = null
+      auto = !!r.pending
+      if (opt.id === 'later' && !r.pending) {
+        // Nothing to wait for: straight to the next card, if there is another.
+        await refresh()
+        const next = state!.requests.find(q => q.id !== was)
+        if (next) return void (await openRequest(next))
+      }
       if (r.toast) flash(r.toast)
     } else if (screen === 'late') {
       const minutes = Number(opt.id)
@@ -364,6 +383,7 @@ async function onEvent(e: EvenHubEvent) {
     await refresh()
   } catch (err) {
     open = null
+    auto = false // the state may be stale: don't reopen the card just answered
     flash(plain(err))
   } finally {
     busy = false
@@ -373,9 +393,16 @@ async function onEvent(e: EvenHubEvent) {
 
 bridge.onEvenHubEvent(e => void onEvent(e))
 
-// The undo countdown ticks every second while something is held.
-setInterval(() => {
-  if (screen === 'home' && state?.pending && !busy) void renderHome()
+// The undo countdown ticks every second while something is held. Once the answer went
+// out and its result showed, the next waiting card opens, unless the owner tapped meanwhile.
+setInterval(async () => {
+  if (screen !== 'home' || !state || busy) return
+  if (auto && !state.pending && Date.now() > toastUntil) {
+    auto = false
+    if (!state.requests[0]) return
+    busy = true
+    await openRequest(state.requests[0]).finally(() => (busy = false))
+  } else if (state.pending) void renderHome()
 }, 1000)
 
 // ---------- Main loop ----------
@@ -388,9 +415,11 @@ for (;;) {
       if (screen === 'home' || screen === 'pair' || screen === null) await renderHome()
       else if (screen === 'request') {
         // A follow-up message changed the open request: redraw it with the new times.
+        // Answered elsewhere (dashboard, phone): back home instead of a stale card.
         const shown = open as Request | null // set by event handlers; TS can't see that here
         const now = shown && state!.requests.find(r => r.id === shown.id)
-        if (shown && now && (now.text !== shown.text || now.options.length !== shown.options.length)) await openRequest(now)
+        if (shown && !now) await renderHome()
+        else if (shown && now && (now.text !== shown.text || now.note !== shown.note || now.options.length !== shown.options.length)) await openRequest(now)
       }
     }
   } catch (err) {
