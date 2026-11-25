@@ -5,6 +5,7 @@ import { db, save, prune, bizFor, id, type Biz, type Req, type Appt } from './st
 import { askedTime, label, midnight, pickSlots, type Asked, type Interval, type When } from './time.ts'
 import { scheduleDays, moveSlots, walkInSlot, moveText, cancelText, reach, reachNote, proposalBusy, lateList, lateText, lateResult, type Reach } from './schedule.ts'
 import { aiName } from './ai.ts'
+import { voiceReady, transcribe, tidy, wav, command, MAX_DICTATION, MAX_NOTE_S, MAX_NOTE_BYTES, type Command } from './voice.ts'
 import { say } from './i18n.ts'
 import { planRequest, card, cardText, cardName } from './plan.ts'
 import { authUrl, finishAuth, googleReady, googleBusy, googleInsert, googleMove, googleDelete } from './google.ts'
@@ -112,7 +113,8 @@ async function readChat(biz: Biz, chatId: number, msgs: Msgs) {
   return { text: full, at: Date.now(), intent, slots, already, gist, asked, proposal, msgs, picked: undefined, snooze: undefined }
 }
 
-async function onCustomer(biz: Biz, chatId: number, via: Req['via'], name: string, text: string, msgId = 0) {
+// asIs: a line like "(sent a photo)" with nothing to read; it joins the card and keeps any times already offered.
+async function onCustomer(biz: Biz, chatId: number, via: Req['via'], name: string, text: string, msgId = 0, asIs = false) {
   // A follow-up updates the customer's unanswered request in place, so its id
   // (and a card already open on the glasses) stays valid.
   const prev = openReq(biz.ownerId, chatId)
@@ -123,7 +125,10 @@ async function onCustomer(biz: Biz, chatId: number, via: Req['via'], name: strin
   if (via === 'bot') tg('sendChatAction', { chat_id: chatId, action: 'typing' }).catch(() => {})
   // Requests saved before msgs existed get their earlier messages with no id (they can't be edited away).
   const before = prev ? prev.msgs ?? prev.text.split(' / ').map(t => ({ id: 0, text: t })) : []
-  const read = await readChat(biz, chatId, [...before, { id: msgId, text }].slice(-4))
+  const msgs = [...before, { id: msgId, text }].slice(-4)
+  const read = asIs
+    ? { text: msgs.map(m => m.text).join(' / '), at: Date.now(), intent: prev?.intent ?? ('other' as const), slots: prev?.slots ?? [], msgs, snooze: undefined }
+    : await readChat(biz, chatId, msgs)
   // Customer texts stay out of the log: only what Booked made of them.
   if (!read) return console.log(`[${biz.name}] message (${text.length} chars) -> ack, not shown`)
   const fresh = !prev || String(prev.slots) !== String(read.slots)
@@ -361,6 +366,31 @@ async function ownerMenu(ownerId: number) {
     .catch(e => console.warn('Menu button failed:', e.message))
 }
 
+// What a customer message says: its text or caption, a voice note as text, or a short
+// line for a photo, sticker and the like, so nothing they send goes unseen.
+// asIs: nothing to read, show it as it is.
+async function heard(m: any): Promise<{ text: string; asIs?: boolean } | undefined> {
+  if (m.text ?? m.caption) return { text: m.text ?? m.caption }
+  const a = m.voice ?? m.audio ?? m.video_note
+  if (a) {
+    const plain = { text: `(${m.video_note ? 'video' : 'voice'} message, ${a.duration ?? '?'} s)`, asIs: true }
+    if (!voiceReady || !(a.duration <= MAX_NOTE_S) || a.file_size > MAX_NOTE_BYTES) return plain
+    try {
+      const f = await tg('getFile', { file_id: a.file_id })
+      const r = await fetch(`${TG_API}/file/bot${TOKEN}/${f.file_path}`, { signal: AbortSignal.timeout(15_000) })
+      const audio = new Uint8Array(await r.arrayBuffer())
+      if (!r.ok || audio.length > MAX_NOTE_BYTES) throw new Error(`download: HTTP ${r.status}, ${audio.length} bytes`)
+      const said = await transcribe(audio, f.file_path)
+      if (said) return { text: `(voice) ${said}` }
+    } catch (e) {
+      console.warn('Voice note not transcribed:', (e as Error).message)
+    }
+    return plain
+  }
+  const kind = m.photo ? 'a photo' : m.video ? 'a video' : m.sticker ? 'a sticker' : m.animation ? 'a GIF' : m.document ? 'a file' : m.location || m.venue ? 'a location' : m.contact ? 'a contact' : m.poll ? 'a poll' : undefined
+  return kind && { text: `(sent ${kind})`, asIs: true }
+}
+
 async function onUpdate(u: any) {
   if (u.business_connection) {
     const c = u.business_connection
@@ -407,10 +437,17 @@ async function onUpdate(u: any) {
       return
     }
     lastIn.set(chatKey(biz.ownerId, bm.chat.id), bm.date * 1000)
-    if (bm.text) await onCustomer(biz, bm.chat.id, 'business', bm.chat.first_name ?? 'Customer', bm.text, bm.message_id)
+    const said = await heard(bm)
+    if (said) await onCustomer(biz, bm.chat.id, 'business', bm.chat.first_name ?? 'Customer', said.text, bm.message_id, said.asIs)
     return
   }
-  if (u.message?.text && u.message.chat.type === 'private') await onBotMessage(u.message)
+  const m = u.message
+  if (m?.chat.type !== 'private') return
+  if (m.text) return onBotMessage(m)
+  // Anything else from a plain-bot customer: voice notes, photos and the like.
+  const shop = db.biz[db.customers[m.chat.id]]
+  const said = shop && (await heard(m))
+  if (said) await onCustomer(shop, m.chat.id, 'bot', m.from.first_name, said.text, m.message_id, said.asIs)
 }
 
 async function poll() {
@@ -503,6 +540,8 @@ function describe(ownerId: number, reqId: string, option: string): string | unde
   if (option === 'thanks') return `Thanking ${name}`
   if (option === 'cancel') return `Cancelling ${name}`
   if (option === 'confirm') return `Confirming ${name}`
+  // say:<text>: the owner's own words (dictated, confirmed on the glasses), sent as they are.
+  if (option.startsWith('say:')) return option.slice(4).trim() && option.length <= 1004 ? `Replying to ${name}` : undefined
   const start = Number(option.startsWith('slot:') && option.slice(5))
   if (offered(req, start, Date.now())) return `${req.intent === 'move' ? 'Moving' : 'Booking'} ${name} ${label(start, Date.now())}`
 }
@@ -551,6 +590,7 @@ function state(ownerId: number) {
     pending: latest && { id: latest.id, label: latest.label, sendAt: latest.sendAt },
     notice: notices.get(ownerId),
     serverNow: now, // the glasses count down against this, not their own clock
+    voice: voiceReady, // the glasses offer "Reply by voice"
   }
 }
 
@@ -590,6 +630,11 @@ async function answer(req: Req, option: string): Promise<string> {
   if (option === 'later') {
     req.queued = Date.now()
     return reopen(`${cardName(req.name)} saved for later`)
+  }
+
+  if (option.startsWith('say:')) {
+    await send(biz, req.chatId, req.via, option.slice(4).trim())
+    return finish(`Sent to ${cardName(req.name)}`)
   }
 
   if (option === 'confirm' && appt) {
@@ -756,9 +801,11 @@ async function apptAction(ownerId: number, action: string, b: any) {
   if (action === 'propose') {
     const start = Number(b.start)
     if (!(start > now)) return { toast: 'Pick a time' }
-    // Only a time the move screen offers (free, in hours), worked out again here.
+    // Only a time the move screen offers (free, in hours), worked out again here;
+    // any: a free time the owner named in a spoken command ("push my next one 15 minutes").
     const day = midnight(a.start)
-    if (!moveSlots(a, await busyTimes(biz, day, day + 8 * DAY, a.id), biz.hours, biz.slotMin, now).includes(start)) return { toast: 'Slot just got taken' }
+    const free = b.any ? !(await clashes(biz, start, start + (a.end - a.start), a.id)) : moveSlots(a, await busyTimes(biz, day, day + 8 * DAY, a.id), biz.hours, biz.slotMin, now).includes(start)
+    if (!free) return { toast: 'Slot just got taken' }
     return {
       pending: hold(ownerId, `Asking ${name} to move to ${label(start, now)}`, undefined, async () => {
         if (a.status !== 'booked') return 'Already cancelled'
@@ -793,6 +840,39 @@ async function walkIn(ownerId: number) {
   }
 }
 
+// A spoken command as the line the glasses confirm and the existing glasses call that
+// does it on a tap, so it is checked again and held 5 s with undo like any button.
+// No call: Booked can't do it, and `say` tells why.
+async function commandPlan(ownerId: number, c: Command): Promise<{ say: string; call?: string; body?: object }> {
+  const biz = db.biz[ownerId]
+  const now = Date.now()
+  const mine = booked(ownerId).filter(a => !a.kind && a.end > now).sort((a, b) => a.start - b.start)
+  const isWho = (name: string) => !!c.who && cardName(name).toLowerCase().startsWith(c.who.toLowerCase().split(' ')[0])
+  const at = c.date && c.time ? new Date(`${c.date}T${c.time}`).getTime() : NaN
+  const minutes = Math.min(60, Math.max(1, c.minutes ?? 10))
+  if (c.action === 'walkin') return { say: 'Block the next free slot for a walk-in', call: '/api/walkin', body: {} }
+  if (c.action === 'late' && c.everyone) return { say: `Tell everyone left today you're ${minutes} min late`, call: '/api/late', body: { all: true, minutes } }
+  if (c.action === 'book') {
+    const r = db.reqs.find(r => r.ownerId === ownerId && r.status === 'new' && isWho(r.name))
+    if (!r) return { say: `No open request from ${c.who ?? 'them'}. Add the booking in the dashboard` }
+    if (!offered(r, at, now)) return { say: `${at ? label(at, now) : 'That time'} isn't one of the times Booked offers ${cardName(r.name)}` }
+    return { say: `Book ${cardName(r.name)} ${label(at, now)}`, call: '/api/act', body: { id: r.id, option: `slot:${at}` } }
+  }
+  // late: whoever "Running late" would tell; cancel and move: the next one to start.
+  const a = c.who ? mine.find(a => isWho(a.name)) : c.action === 'late' ? lateList(mine, now)[0] : mine.find(a => a.start > now)
+  if (c.action === 'none') return { say: "Didn't get a command. Try \"I'm running 10 late\"" }
+  if (!a) return { say: c.who ? `No upcoming appointment for ${c.who}` : 'No upcoming appointment' }
+  const name = cardName(a.name)
+  const cant = c.action !== 'cancel' && reachNote(reachOf(a), name) // cancel still works: the owner tells them
+  if (cant) return { say: cant }
+  if (c.action === 'late') return { say: `Tell ${name} you're ${minutes} min late`, call: '/api/appt/late', body: { id: a.id, minutes } }
+  if (c.action === 'cancel') return { say: `Cancel ${name} ${label(a.start, now)}`, call: '/api/appt/cancel', body: { id: a.id } }
+  const to = c.shift_minutes ? a.start + c.shift_minutes * MIN : at
+  if (!(to > now)) return { say: `Move ${name} to when?` }
+  if (await clashes(biz, to, to + (a.end - a.start), a.id)) return { say: `${label(to, now)} isn't free` }
+  return { say: `Ask ${name} to move to ${label(to, now)}`, call: '/api/appt/propose', body: { id: a.id, start: to, any: true } }
+}
+
 // Undefined when too many codes are waiting (anyone can ask for one).
 function newPair() {
   const code = newCode(db.pairs, Date.now())
@@ -808,6 +888,7 @@ const json = (res: http.ServerResponse, status: number, body: unknown) => {
 }
 
 const pairLimit = limiter(10, 10 * MIN) // new pairing codes per client address
+const voiceLimit = limiter(30, 10 * MIN) // dictations per owner: each one is paid for
 
 // Behind a local reverse proxy (Tailscale Funnel) every request comes from loopback,
 // and the proxy appends the real address to X-Forwarded-For.
@@ -876,6 +957,29 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/act' && req.method === 'POST') {
       const b = await readBody(req)
       return json(res, 200, await choose(ownerId, String(b.id), String(b.option)))
+    }
+    // Dictation from the glasses mic (bare PCM), or a WAV file for testing by hand. ?id= is the
+    // request being answered: the transcript is then tidied into a reply in the customer's language.
+    // Nothing is sent here: the glasses show the text and send it with a tap, via /api/act say:.
+    if (url.pathname === '/api/voice' && req.method === 'POST') {
+      if (!voiceReady) return json(res, 503, { error: 'Voice needs OPENAI_API_KEY on the server' })
+      if (!voiceLimit(String(ownerId))) return json(res, 429, { error: 'Too many voice replies, wait a few minutes' })
+      const tooBig = () => json(res, 413, { error: 'Over 60 s of audio' })
+      if (Number(req.headers['content-length']) > MAX_DICTATION + 44) return tooBig()
+      const parts: Buffer[] = []
+      let size = 0
+      for await (const c of req) {
+        // Leaving the loop drops the connection: only a client that lied about its length gets here.
+        if ((size += c.length) > MAX_DICTATION + 44) return tooBig()
+        parts.push(c)
+      }
+      const audio = Buffer.concat(parts)
+      if (audio.length < 8000) return json(res, 400, { error: 'No audio' }) // under 0.25 s
+      const said = await transcribe(audio.subarray(0, 4).toString() === 'RIFF' ? audio : wav(audio), 'dictation.wav')
+      // ?cmd: a spoken command, answered with what it would do; nothing happens until the glasses make the call.
+      if (url.searchParams.has('cmd')) return json(res, 200, { text: said, ...(await commandPlan(ownerId, await command(said, Date.now()))) })
+      const r = db.reqs.find(x => x.id === url.searchParams.get('id') && x.ownerId === ownerId)
+      return json(res, 200, { text: r ? await tidy(said, r.text) : said })
     }
     if (url.pathname === '/api/late' && req.method === 'POST') {
       const b = await readBody(req)

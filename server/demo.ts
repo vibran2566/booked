@@ -64,6 +64,7 @@ const data = {
     req('Chris', 105, "so sorry, can't make it tomorrow, need to cancel", 4),
     req('Priya', 202, 'how much is a beard trim?', 2),
     req('Alex', 103, 'running 10 min late sorry', 1),
+    req('Leo', 203, '(voice) hey, any chance you could fit me in tomorrow morning?', 1), // a voice note, transcribed
     ...[101, 104, 106, 109, 110, 111, 112, 113, 114].map(c => wrote(c, 3)), // Nina (107) and Ben (115) wrote days ago
   ],
   appts,
