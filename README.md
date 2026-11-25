@@ -83,6 +83,12 @@ You need a Telegram account with Telegram Premium (Telegram Business requires it
 - The glasses app (`src/main.ts`) is a thin client. It polls `/api/state` every 3 seconds and draws home, the request card, the schedule and the menus. It holds a device token from pairing and no API keys.
 - The server (`server/main.ts`) long-polls Telegram for business messages, reads each one with OpenAI into an intent (book, move, cancel, other, ack) and a time window (`server/ai.ts`), finds free slots from opening hours and busy times (`server/time.ts`), and turns that into a card of at most five rows (`server/plan.ts`).
 - The dashboard (`web/admin.html`, `server/admin.ts`) signs the owner in with a one-time link from the bot, or with Telegram Mini App data checked against the bot token (`server/tgauth.ts`).
+- Telegram details the server handles:
+  - **Edits and deletes.** A customer who edits a message gets their open card re-read from the new text; deleting the messages behind a card drops it (`edited_business_message`, `deleted_business_messages`, `edited_message`).
+  - **Bot rights.** The setup checklist says when the owner hasn't allowed "Reply to messages" under Chatbots, and the glasses say "Not sent: allow replies in Telegram" instead of failing silently. With "Mark messages as read" allowed, a chat answered from the glasses shows as read on the phone (`readBusinessMessage`).
+  - **Plain-bot customers pick a time.** They get an instant "Got it" with the free times as buttons. A tap puts "Book Thu 5:30 PM (they picked)" first on the glasses card; the owner still confirms. A time taken meanwhile is replaced with the free ones.
+  - **Mini App.** The dashboard takes Telegram's theme colours, header colour and safe areas, uses Telegram's Back button for its sheets, and adds haptics on confirm and undo. Mini App sign-in data is accepted for 1 hour.
+  - Telegram allows callback buttons on messages a bot sends for a Business account (only Web App and inline-query buttons are excluded), so the same pick-a-time buttons could go out in Business chats as part of an owner-sent reply. Not built yet: Business replies stay plain text.
 - Keys (`TELEGRAM_BOT_TOKEN`, `OPENAI_API_KEY`, `google-client.json`) are read only by the server. The `.ehpk` holds HTML, JavaScript and the server's address.
 
 ## Safety design
@@ -101,7 +107,7 @@ TZ=America/New_York npm test   # 20 unit tests
 npm run stress                 # 122 customer messages through the real reader and slot picker
 ```
 
-- `npm test`: time parsing, free slots, per-day hours, the schedule, move and walk-in slots, customer message texts, and the Mini App sign-in check.
+- `npm test`: time parsing, free slots, per-day hours, the schedule, move and walk-in slots, customer message texts, and the Mini App sign-in check; and, against the real server and a fake Telegram, edits and deletes, Business bot rights, customers picking a time with buttons, and Mini App sessions.
 - `npm run stress`: plain bookings, impossible days, typos and slang, Spanish, Arabic, Russian, French and Portuguese, multi-message threads, moves and cancels of an existing booking, "already booked", acknowledgements that should show nothing, questions that aren't bookings, prompt injection, asked times that are taken or after hours, very short messages, and answers to the owner's "could we move you?". It writes `data/stress-report.txt`. With `OPENAI_API_KEY` it tests the OpenAI reader (121/122 with gpt-4.1-mini on 24 Nov 2026); without it, the English rules (76/122).
 
 ## Data and privacy

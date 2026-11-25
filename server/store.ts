@@ -6,6 +6,8 @@ export type Biz = {
   ownerId: number
   name: string
   connId?: string // Telegram Business connection; absent = plain-bot mode only
+  rights?: { can_reply?: boolean; can_read_messages?: boolean } // Telegram's BusinessBotRights; absent on connections made before Booked read them
+  connOff?: boolean // the owner removed Booked from Telegram Business (or Premium ended)
   google?: { refresh: string; calendarId: string }
   hours: Hours
   slotMin: number
@@ -28,6 +30,9 @@ export type Req = {
   queued?: number // when the owner tapped "Later": it waits behind everything that came before
   snooze?: number // hidden from the glasses until then (after "Busy, reply later")
   promised?: boolean // the customer was told the owner will get back to them
+  msgs?: { id: number; text: string }[] // the Telegram messages behind `text`, so an edit or delete can re-read it
+  picked?: number // the time a plain-bot customer tapped; the owner still confirms it
+  kb?: number // the bot message holding the customer's time buttons
   status: 'new' | 'done'
 }
 export type Appt = {

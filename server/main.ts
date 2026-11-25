@@ -46,6 +46,7 @@ async function send(biz: Biz, chatId: number, via: 'business' | 'bot', text: str
   if (!chatId) throw new Error('No Telegram chat') // manual bookings and blocked time (chatId 0) are never messaged
   if (DEMO) return console.log(`[demo] to ${chatId}: ${text}`)
   if (via === 'business' && !biz.connId) throw new Error('Telegram Business is not connected')
+  if (via === 'business' && biz.rights && !biz.rights.can_reply) throw new Error('Business replies are off')
   return tg('sendMessage', via === 'business' ? { business_connection_id: biz.connId, chat_id: chatId, text } : { chat_id: chatId, text })
 }
 
@@ -95,25 +96,120 @@ const upcoming = (ownerId: number, chatId: number) =>
 // Past 10 messages in 10 minutes a chat is read by the rule parser, not OpenAI.
 const aiAllowed = limiter(10, 10 * MIN)
 
-async function onCustomer(biz: Biz, chatId: number, via: Req['via'], name: string, text: string) {
-  // A follow-up updates the customer's unanswered request in place, so its id
-  // (and a card already open on the glasses) stays valid.
-  const prev = db.reqs.find(r => r.ownerId === biz.ownerId && r.chatId === chatId && r.status === 'new')
-  // Telegram sends an update again if the server stopped before confirming it: don't add it twice.
-  if (prev?.text.split(' / ').at(-1) === text) return
+type Msgs = NonNullable<Req['msgs']>
+const openReq = (ownerId: number, chatId: number) => db.reqs.find(r => r.ownerId === ownerId && r.chatId === chatId && r.status === 'new')
+
+// Reads a chat's unanswered messages (the last one is the newest) into a card.
+async function readChat(biz: Biz, chatId: number, msgs: Msgs) {
   const appt = upcoming(biz.ownerId, chatId)
   const plan = await planRequest({
-    text, prevText: prev?.text, now: Date.now(), booking: appt, ai: aiAllowed(`${biz.ownerId}:${chatId}`),
+    text: msgs.at(-1)!.text, prevText: msgs.slice(0, -1).map(m => m.text).join(' / ') || undefined, now: Date.now(), booking: appt, ai: aiAllowed(`${biz.ownerId}:${chatId}`),
     slotsFor: (when, moving, full) => slotsFor(biz, when, moving ? appt : undefined, full),
   })
-  // Customer texts stay out of the log: only what Booked made of them.
-  if (!plan) return console.log(`[${biz.name}] message (${text.length} chars) -> ack, not shown`)
+  if (!plan) return null
   const { full, intent, slots, already, gist, asked, proposal } = plan
-  // A snoozed request they write to again is back on the glasses at once.
-  if (prev) Object.assign(prev, { text: full, at: Date.now(), intent, slots, already, gist, asked, proposal, snooze: undefined })
-  else db.reqs.push({ id: id(), ownerId: biz.ownerId, chatId, via, name, text: full, at: Date.now(), intent, slots, already, gist, asked, proposal, status: 'new' })
+  // snooze cleared: a snoozed request they write to again is back on the glasses at once.
+  return { text: full, at: Date.now(), intent, slots, already, gist, asked, proposal, msgs, picked: undefined, snooze: undefined }
+}
+
+async function onCustomer(biz: Biz, chatId: number, via: Req['via'], name: string, text: string, msgId = 0) {
+  // A follow-up updates the customer's unanswered request in place, so its id
+  // (and a card already open on the glasses) stays valid.
+  const prev = openReq(biz.ownerId, chatId)
+  // Telegram sends an update again if the server stopped before confirming it: don't add it twice.
+  if (prev?.text.split(' / ').at(-1) === text) return
+  // A plain-bot customer is talking to a bot, so it shows it is working (an AI read takes a few seconds).
+  // Never in Business chats: there "typing…" would show as the owner typing.
+  if (via === 'bot') tg('sendChatAction', { chat_id: chatId, action: 'typing' }).catch(() => {})
+  // Requests saved before msgs existed get their earlier messages with no id (they can't be edited away).
+  const before = prev ? prev.msgs ?? prev.text.split(' / ').map(t => ({ id: 0, text: t })) : []
+  const read = await readChat(biz, chatId, [...before, { id: msgId, text }].slice(-4))
+  // Customer texts stay out of the log: only what Booked made of them.
+  if (!read) return console.log(`[${biz.name}] message (${text.length} chars) -> ack, not shown`)
+  const fresh = !prev || String(prev.slots) !== String(read.slots)
+  const r = prev ? Object.assign(prev, read) : db.reqs[db.reqs.push({ id: id(), ownerId: biz.ownerId, chatId, via, name, ...read, status: 'new' }) - 1]
   save()
-  console.log(`[${biz.name}] message (${text.length} chars) -> ${intent}, ${slots.length} slots`)
+  console.log(`[${biz.name}] message (${text.length} chars) -> ${read.intent}, ${read.slots.length} slots`)
+  if (via === 'bot' && fresh) await gotIt(biz, r)
+}
+
+// The customer edited or deleted messages behind their open card: it is read again from
+// what is left, or dropped when nothing is. Edits to answered messages change nothing.
+async function reread(biz: Biz, chatId: number, ids: number[], edited?: string) {
+  const r = openReq(biz.ownerId, chatId)
+  if (!r?.msgs?.some(m => ids.includes(m.id))) return
+  const msgs = edited === undefined ? r.msgs.filter(m => !ids.includes(m.id)) : r.msgs.map(m => (ids.includes(m.id) ? { id: m.id, text: edited } : m))
+  const read = msgs.length ? await readChat(biz, chatId, msgs) : null
+  const fresh = String(r.slots) !== String(read?.slots)
+  if (read) Object.assign(r, read)
+  else db.reqs = db.reqs.filter(x => x !== r) // gone, or now only "thanks": nothing to answer
+  save()
+  console.log(`[${biz.name}] message ${edited === undefined ? 'deleted' : 'edited'} -> ${read ? `${read.intent}, ${read.slots.length} slots` : 'card dropped'}`)
+  if (r.via !== 'bot' || !fresh) return
+  if (read) await gotIt(biz, r)
+  else dropButtons(chatId, r.kb)
+}
+
+// ---------- Plain-bot customers pick a time themselves; the owner confirms it ----------
+
+const pickable = (r: Req) => (r.intent === 'book' || r.intent === 'move' ? r.slots.filter(t => t > Date.now()) : [])
+const timeButtons = (r: Req, times: number[]) => ({ inline_keyboard: times.map(t => [{ text: say({ k: 'slot', start: t }), callback_data: `pick:${r.id}:${t}` }]) })
+const dropButtons = (chatId: number, messageId?: number) =>
+  messageId && tg('editMessageReplyMarkup', { chat_id: chatId, message_id: messageId }).catch(e => console.warn('Removing time buttons failed:', e.message))
+
+// Answers a plain-bot customer at once: "got it", plus the offered times as buttons.
+async function gotIt(biz: Biz, r: Req) {
+  const times = pickable(r)
+  dropButtons(r.chatId, r.kb) // older buttons would offer times that changed
+  r.kb = undefined
+  const m = await tg('sendMessage', { chat_id: r.chatId, text: say({ k: times.length ? 'pickTime' : 'gotIt', biz: biz.name }), ...(times.length ? { reply_markup: timeButtons(r, times) } : {}) })
+  if (times.length) r.kb = m.message_id
+  save()
+}
+
+// A customer tapped a time button. It never books: the card asks the owner to confirm.
+async function onPick(q: any) {
+  const [, reqId, at] = String(q.data).match(/^pick:(\w+):(\d+)$/) ?? []
+  const chatId = q.message?.chat.id ?? q.from.id // plain-bot chats: the chat id is the user's id
+  const r = db.reqs.find(x => x.id === reqId && x.chatId === chatId && x.via === 'bot')
+  const biz = r && db.biz[r.ownerId]
+  const reply = (popup?: string) => tg('answerCallbackQuery', { callback_query_id: q.id, ...(popup ? { text: popup } : {}) })
+  const edit = (text: string, times: number[] = []) =>
+    q.message && tg('editMessageText', { chat_id: chatId, message_id: q.message.message_id, text, ...(times.length ? { reply_markup: timeButtons(r!, times) } : {}) })
+  if (!r || !biz || r.status !== 'new') {
+    await reply(say({ k: 'pickClosed' }))
+    return dropButtons(chatId, q.message?.message_id)
+  }
+  const start = Number(at)
+  const moving = r.intent === 'move' ? upcoming(r.ownerId, chatId) : undefined
+  const free = pickable(r).includes(start) && !(await clashes(biz, start, start + biz.slotMin * MIN, moving?.id))
+  if (!free) {
+    // Taken meanwhile, or the buttons are older than the card: offer what is free now.
+    if (pickable(r).includes(start)) Object.assign(r, await slotsFor(biz, { days: [midnight(start)] }, moving, r.text), { picked: undefined })
+    const times = pickable(r)
+    r.kb = times.length ? q.message?.message_id : undefined
+    save()
+    await reply()
+    return edit(say(times.length ? { k: 'gone' } : { k: 'goneNone', biz: biz.name }), times)
+  }
+  r.picked = start
+  r.kb = undefined
+  save()
+  console.log(`[${biz.name}] customer picked a time`)
+  await reply()
+  return edit(say({ k: 'picked', start, biz: biz.name }))
+}
+
+// After the owner answered a card: the chat shows as read on their phone (only with
+// Telegram's "mark as read" right), and the customer's time buttons go away.
+function settled(r: Req) {
+  if (DEMO) return
+  const biz = db.biz[r.ownerId]
+  const last = r.msgs?.at(-1)?.id
+  if (r.via === 'business' && biz?.connId && biz.rights?.can_read_messages && last) {
+    tg('readBusinessMessage', { business_connection_id: biz.connId, chat_id: r.chatId, message_id: last }).catch(e => console.warn('Mark as read failed:', e.message))
+  }
+  dropButtons(r.chatId, r.kb)
 }
 
 async function bizForConnection(connId: string): Promise<Biz | undefined> {
@@ -124,6 +220,7 @@ async function bizForConnection(connId: string): Promise<Biz | undefined> {
   if (!c.is_enabled) return undefined
   const biz = bizFor(c.user.id, c.user.first_name)
   biz.connId = connId
+  biz.rights = c.rights ?? {}
   save()
   return biz
 }
@@ -145,11 +242,21 @@ function hoursText(h: Biz['hours']): string {
   return spans.size === 1 ? `${days} ${[...spans][0]}` : `${days}, set per day`
 }
 
+// Telegram lets the owner untick single bot rights in Chatbots, so say exactly which one is missing.
+function businessStatus(biz: Biz): string {
+  const fix = `Settings → Telegram Business → Chatbots → @${botName}`
+  const add = `Settings → Telegram Business → Chatbots → add @${botName}`
+  if (!biz.connId) return biz.connOff ? `turned off, so Booked doesn't see or answer your chats. To turn it back on: ${add}` : add
+  if (biz.rights && !biz.rights.can_reply) return `connected, but Booked may not reply. Open ${fix} and allow "Reply to messages", or replies from your glasses won't be sent.`
+  if (biz.rights && !biz.rights.can_read_messages) return `connected ✓ (Optional: in ${fix}, allow "Mark messages as read" so chats you answer from the glasses show as read.)`
+  return 'connected ✓'
+}
+
 function setupText(biz: Biz): string {
   return [
     `Booked setup for ${biz.name}`,
     '',
-    `1. Telegram Business (needs Telegram Premium): ${biz.connId ? 'connected ✓' : `Settings → Telegram Business → Chatbots → add @${botName}`}`,
+    `1. Telegram Business (needs Telegram Premium): ${businessStatus(biz)}`,
     '   In Chatbots → Exclude, pick "My contacts" so chats with family and friends stay private.',
     `   No Premium? Share this link and customers book through the bot: https://t.me/${botName}?start=b${biz.ownerId}`,
     `2. Calendar: ${biz.google ? 'Google Calendar connected ✓' : googleReady ? `Booked keeps your calendar. To use Google Calendar instead, open:\n${authUrl(biz.ownerId)}` : 'Booked keeps your calendar.'}`,
@@ -199,7 +306,7 @@ async function onBotMessage(m: any) {
   const shop = db.biz[db.customers[m.chat.id]]
   const owner = db.biz[m.from.id]
   // A customer's "143000" is a message, not a pairing code (an owner testing their own link can still pair).
-  if (shop && !text.startsWith('/') && !(owner && CODE.test(text))) return onCustomer(shop, m.chat.id, 'bot', m.from.first_name, text)
+  if (shop && !text.startsWith('/') && !(owner && CODE.test(text))) return onCustomer(shop, m.chat.id, 'bot', m.from.first_name, text, m.message_id)
   if (shop && !owner && text !== '/start setup') return // customers' commands never reach the owner side
 
   if (CODE.test(text)) {
@@ -259,11 +366,34 @@ async function onUpdate(u: any) {
     const c = u.business_connection
     const biz = bizFor(c.user.id, c.user.first_name)
     biz.connId = c.is_enabled ? c.id : undefined
+    biz.rights = c.is_enabled ? c.rights ?? {} : undefined // no rights object: the owner allowed none
+    biz.connOff = !c.is_enabled || undefined
     save()
     await ownerMenu(biz.ownerId)
-    await tg('sendMessage', { chat_id: c.user_chat_id, text: c.is_enabled ? setupText(biz) : 'Booked is disconnected from your Telegram Business account.', ...(c.is_enabled && miniApp() ? { reply_markup: openBooked() } : {}) })
+    const off = `Booked is no longer connected to your Telegram Business account (it was removed under Chatbots, or Telegram Premium ended), so it doesn't see or answer customer chats. Your bookings and settings are kept. To reconnect: Settings → Telegram Business → Chatbots → add @${botName}. Customers can still book through your link: https://t.me/${botName}?start=b${biz.ownerId}`
+    await tg('sendMessage', { chat_id: c.user_chat_id, text: c.is_enabled ? setupText(biz) : off, ...(c.is_enabled && miniApp() ? { reply_markup: openBooked() } : {}) })
     return
   }
+  // Customers fix typos and take messages back: the open card follows.
+  const ebm = u.edited_business_message
+  if (ebm) {
+    const biz = await bizForConnection(ebm.business_connection_id)
+    if (biz && ebm.from?.id !== biz.ownerId && ebm.text) await reread(biz, ebm.chat.id, [ebm.message_id], ebm.text)
+    return
+  }
+  const del = u.deleted_business_messages
+  if (del) {
+    const biz = await bizForConnection(del.business_connection_id)
+    if (biz) await reread(biz, del.chat.id, del.message_ids)
+    return
+  }
+  const em = u.edited_message
+  if (em?.text && em.chat.type === 'private') {
+    const shop = db.biz[db.customers[em.chat.id]]
+    if (shop) await reread(shop, em.chat.id, [em.message_id], em.text.trim())
+    return
+  }
+  if (u.callback_query) return onPick(u.callback_query)
   const bm = u.business_message
   if (bm) {
     const biz = await bizForConnection(bm.business_connection_id)
@@ -277,7 +407,7 @@ async function onUpdate(u: any) {
       return
     }
     lastIn.set(chatKey(biz.ownerId, bm.chat.id), bm.date * 1000)
-    if (bm.text) await onCustomer(biz, bm.chat.id, 'business', bm.chat.first_name ?? 'Customer', bm.text)
+    if (bm.text) await onCustomer(biz, bm.chat.id, 'business', bm.chat.first_name ?? 'Customer', bm.text, bm.message_id)
     return
   }
   if (u.message?.text && u.message.chat.type === 'private') await onBotMessage(u.message)
@@ -289,14 +419,14 @@ async function poll() {
       const updates = await tg('getUpdates', {
         offset: db.offset,
         timeout: 30,
-        allowed_updates: ['message', 'business_connection', 'business_message'],
+        allowed_updates: ['message', 'edited_message', 'callback_query', 'business_connection', 'business_message', 'edited_business_message', 'deleted_business_messages'],
       })
       // Chats are handled side by side, so one slow AI read doesn't hold up the others;
       // each chat's own updates stay in order.
       // shortcut: the next batch still waits for the slowest chat (an AI read is capped at 8 s); use per-chat queues if that shows.
       const chats = new Map<number, any[]>()
       for (const u of updates) {
-        const chat = (u.business_message ?? u.message)?.chat.id ?? 0
+        const chat = (u.business_message ?? u.message ?? u.edited_business_message ?? u.edited_message ?? u.deleted_business_messages ?? u.callback_query?.message)?.chat.id ?? 0
         chats.set(chat, [...(chats.get(chat) ?? []), u])
       }
       await Promise.all([...chats.values()].map(async us => {
@@ -329,6 +459,7 @@ function friendly(e: unknown): string {
   if (msg.includes('BUSINESS_PEER_USAGE_MISSING')) return 'Chat too old for Booked. Reply on phone'
   if (/blocked by the user|user is deactivated/.test(msg)) return 'Not sent: they blocked the bot'
   if (msg.includes('Business is not connected')) return 'Not sent: Telegram Business is off'
+  if (msg.includes('Business replies are off')) return 'Not sent: allow replies in Telegram'
   if (/chat not found/i.test(msg)) return 'Not sent: chat not found'
   if (msg.includes('Too Many Requests')) return 'Not sent: Telegram busy, try again'
   return 'Not sent, try again' // the raw error is in the server log
@@ -429,7 +560,9 @@ async function act(ownerId: number, reqId: string, option: string): Promise<stri
   // Claimed before the first await, so a second run for this request stops above.
   req.status = 'done'
   try {
-    return await answer(req, option)
+    const toast = await answer(req, option)
+    if (req.status === 'done') settled(req)
+    return toast
   } catch (e) {
     req.status = 'new' // nothing went out: the request is back on the glasses
     save()

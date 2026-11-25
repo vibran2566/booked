@@ -92,7 +92,7 @@ export async function planRequest(o: {
 
 export type Option = { id: string; label: string }
 const NOTE: Partial<Record<Asked['why'], string>> = { taken: 'is taken', past: 'has passed', 'too soon': 'is too soon', closed: 'is outside hours' }
-type CardReq = { intent: Intent; slots: number[]; already?: boolean; asked?: Asked; proposal?: Proposal; promised?: boolean }
+type CardReq = { intent: Intent; slots: number[]; already?: boolean; asked?: Asked; proposal?: Proposal; promised?: boolean; picked?: number }
 // Answers per card: with Busy and Later that is 4 rows, leaving the 5th for "Reply by
 // voice", so the list never scrolls (scrolling is slow on the glasses).
 const ANSWERS = 2
@@ -107,6 +107,9 @@ export function card(r: CardReq, appt: Interval | undefined, now: number, info =
   if (r.intent === 'move' && appt) notes.push(`Has ${label(appt.start, now)}`)
   if (p?.yes && appt) options.push({ id: `slot:${p.start}`, label: `Move to ${label(p.start, now)} (they said yes)` })
   else {
+    // A plain-bot customer tapped one of the offered times: confirming it is one tap.
+    const picked = r.picked && r.picked > now && r.slots.includes(r.picked) ? r.picked : undefined
+    if (picked) options.push({ id: `slot:${picked}`, label: `${r.intent === 'move' ? 'Move to' : 'Book'} ${label(picked, now)} (they picked)` })
     if (p && appt) notes.push(`Said no to ${label(p.start, now)}`)
     const a = r.asked
     const why = a && (a.start <= now ? 'has passed' : NOTE[a.why])
@@ -114,7 +117,7 @@ export function card(r: CardReq, appt: Interval | undefined, now: number, info =
     if (a && !why) options.push({ id: `slot:${a.start}`, label: `${label(a.start, now)} (${a.why})` })
     else if (a) notes.push(`${label(a.start, now)} ${why}`)
     if ((r.intent === 'book' || r.intent === 'move') && !options.length && !r.slots.some(t => t > now)) notes.push('No free times found')
-    const slots = r.slots.filter(t => t > now).slice(0, ANSWERS)
+    const slots = r.slots.filter(t => t > now && t !== picked).slice(0, ANSWERS) // the splice below caps all answers at ANSWERS
     options.push(...slots.map(t => ({ id: `slot:${t}`, label: label(t, now) })))
     if (r.intent === 'cancel' && appt) options.push({ id: 'cancel', label: `Cancel ${label(appt.start, now)}` })
     if (r.already && appt) options.unshift({ id: 'confirm', label: `Already booked ${label(appt.start, now)}` })

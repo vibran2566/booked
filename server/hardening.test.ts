@@ -103,6 +103,7 @@ describe('server', () => {
   const start = async (data: object | string, env?: Record<string, string>) => {
     for (const s of servers.splice(0)) s.stop()
     tg.forget()
+    tg.sent.splice(0) // each test counts only its own server's calls
     const s = await boot(data, tg.url, env)
     servers.push(s)
     return s
@@ -170,7 +171,7 @@ describe('server', () => {
     await sleep(200)
     assert.equal(Object.keys(db().devices).length, 1)
     assert.equal(db().biz[900], undefined)
-    assert.deepEqual(repliesTo(900), [])
+    assert.deepEqual(repliesTo(900).map(t => t.startsWith('Got it — Shop')), [true]) // only the instant "got it", no owner menu
 
     tg.message(78, '/start setup')
     await waitFor(() => !!db().biz[78])
