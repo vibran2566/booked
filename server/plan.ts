@@ -101,7 +101,7 @@ export async function planRequest(o: {
 
 export type Option = { id: string; label: string }
 const NOTE: Partial<Record<Asked['why'], string>> = { taken: 'is taken', past: 'has passed', 'too soon': 'is too soon', closed: 'is outside hours' }
-type CardReq = { intent: Intent; slots: number[]; already?: boolean; asked?: Asked; proposal?: Proposal; promised?: boolean; picked?: number }
+type CardReq = { intent: Intent; slots: number[]; already?: boolean; asked?: Asked; proposal?: Proposal; promised?: boolean; picked?: number; old?: boolean }
 // Answers per card: with Busy and Later that is 4 rows, leaving the 5th for "Reply by
 // voice", so the list never scrolls (scrolling is slow on the glasses).
 const ANSWERS = 2
@@ -110,6 +110,8 @@ const ANSWERS = 2
 // time they asked for isn't offered, a reply they were promised.
 // info: the owner has set "Prices & info" in the dashboard.
 export function card(r: CardReq, appt: Interval | undefined, now: number, info = false): { note?: string; options: Option[] } {
+  // Past Telegram's 24 h reply window nothing Booked sends would arrive: only clear it away.
+  if (r.old) return { note: "Too old for Booked to reply: text them yourself", options: [{ id: 'skip', label: 'Dismiss' }, { id: 'later', label: 'Later, no message' }] }
   const p = r.proposal
   const options: Option[] = []
   const notes: string[] = []

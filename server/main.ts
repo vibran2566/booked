@@ -440,6 +440,8 @@ async function onUpdate(u: any) {
       save()
       return
     }
+    // Other bots and Telegram's own notices (777000) aren't customers: no card for them.
+    if (bm.from?.is_bot || bm.from?.id === 777000) return
     lastIn.set(chatKey(biz.ownerId, bm.chat.id), bm.date * 1000)
     const said = await heard(bm)
     if (said) await onCustomer(biz, bm.chat.id, 'business', bm.chat.first_name ?? 'Customer', said.text, bm.message_id, said.asIs, bm.from?.language_code)
@@ -565,7 +567,9 @@ function cards(ownerId: number, now = Date.now()) {
       // The glasses line is "Maria · 6m: <text>", about 58 characters.
       const text = cardText(r.text, r.gist, Math.max(20, 50 - name.length), r.lang)
       const snooze = r.snooze && r.snooze > now ? r.snooze : undefined
-      return { id: r.id, name, text, full: r.text, gist: r.gist, at: r.at, intent: r.intent, snooze, ...card(r, upcoming(ownerId, r.chatId), now, info) }
+      // Telegram lets a business bot answer only within 24 h of the customer's last message.
+      const old = r.via === 'business' && now - Math.max(r.at, lastIn.get(chatKey(ownerId, r.chatId)) ?? 0) > 23 * 60 * MIN
+      return { id: r.id, name, text, full: r.text, gist: r.gist, at: r.at, intent: r.intent, snooze, old, ...card({ ...r, old }, upcoming(ownerId, r.chatId), now, info) }
     })
 }
 
@@ -632,8 +636,10 @@ async function answer(req: Req, option: string): Promise<string> {
 
   if (option === 'skip') return finish('Dismissed')
   if (option === 'later') {
+    // Off the glasses for 15 min, then behind everything older: never straight back.
     req.queued = Date.now()
-    return reopen(`${cardName(req.name)} saved for later`)
+    req.snooze = Date.now() + 15 * MIN
+    return reopen(`${cardName(req.name)}: back in 15 min`)
   }
 
   if (option.startsWith('say:')) {
@@ -721,6 +727,8 @@ async function choose(ownerId: number, reqId: string, option: string): Promise<{
   // A second tap (or request) while one action for this card is held would answer the customer twice.
   if ([...pending.values()].some(p => p.ownerId === ownerId && p.reqId === reqId)) return { toast: 'Already sending' }
   if (option === 'skip' || option === 'later' || (option === 'info' && !db.biz[ownerId].info)) return { toast: await act(ownerId, reqId, option) }
+  // Past Telegram's reply window: say so now, not after the 5 s countdown.
+  if (cards(ownerId).find(c => c.id === reqId)?.old) return { toast: 'Too old for Booked to reply: text them yourself' }
   const what = describe(ownerId, reqId, option)
   if (!what) return { toast: db.reqs.some(r => r.id === reqId && r.ownerId === ownerId && r.status === 'new') ? "That time isn't offered" : 'Already handled' }
   return { pending: hold(ownerId, what, reqId, () => act(ownerId, reqId, option)) }

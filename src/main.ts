@@ -21,7 +21,7 @@ fetch(`${API}/api/bot`).then(r => r.json()).then(j => { document.querySelector<H
 
 type Option = { id: string; label: string }
 // text: their words in quotes, or the AI's gist when they don't fit one line; at: their last message.
-type Request = { id: string; name: string; text: string; at: number; intent: string; options: Option[]; note?: string }
+type Request = { id: string; name: string; text: string; at: number; intent: string; options: Option[]; note?: string; old?: boolean }
 // Whether Booked can message a customer: none = no Telegram chat (added by hand),
 // old = no message from them in 24 h, so Telegram won't let Booked write.
 type Reach = 'ok' | 'none' | 'old'
@@ -216,7 +216,7 @@ const voiceUi: VoiceUi = {
 async function openRequest(r: Request) {
   open = r
   // The server sends at most 4 rows (2 answers + Busy + Later); voice adds the 5th.
-  rows = state?.voice ? [...r.options, VOICE_ROW] : r.options
+  rows = state?.voice && !r.old ? [...r.options, VOICE_ROW] : r.options // too old to reply: no voice reply either
   // The server sized r.text so "Maria · 6m: <text>" fits one line.
   const line = `${r.name} · ${age(r.at)}: ${r.text}`
   // A note ("Has Today 12:00 PM") takes a second line; 5 rows still fit below it (74 + 5 * 42 <= 288).

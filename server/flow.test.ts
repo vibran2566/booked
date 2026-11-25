@@ -17,6 +17,10 @@ describe('card', () => {
     const slots = [1, 2, 3, 4].map(h => now + h * 60 * MIN)
     assert.deepEqual(ids(card({ intent: 'book', slots }, undefined, now)), [`slot:${slots[0]}`, `slot:${slots[1]}`, 'busy', 'later'])
     assert.deepEqual(ids(card({ intent: 'book', slots: [] }, undefined, now)), ['busy', 'later'])
+    // Past Telegram's 24 h reply window: only clear it away.
+    const old = card({ intent: 'book', slots, old: true }, undefined, now)
+    assert.deepEqual(ids(old), ['skip', 'later'])
+    assert.match(old.note!, /Too old for Booked to reply/)
   })
 
   test('questions get prices & info and thanks; without info text the row says where to add it', () => {
@@ -73,10 +77,10 @@ describe('server', () => {
   const queue = async () => (await (await s.api('/api/state', { headers: { Authorization: 'Bearer dev' } })).json()).requests.map((r: any) => r.id)
   const sentTo = (chat: number) => tg.sent.filter(m => m.chat_id === chat).map(m => m.text)
 
-  test('queue: oldest first, snoozed hidden until due, Later goes to the back without a message', async () => {
+  test('queue: oldest first, snoozed hidden until due, Later hides a card 15 min without a message', async () => {
     assert.deepEqual(await queue(), ['awake', 'r1', 'r2', 'r3'])
-    assert.match((await post('/api/act', { id: 'awake', option: 'later' })).toast, /saved for later/)
-    assert.deepEqual(await queue(), ['r1', 'r2', 'r3', 'awake'])
+    assert.match((await post('/api/act', { id: 'awake', option: 'later' })).toast, /back in 15 min/)
+    assert.deepEqual(await queue(), ['r1', 'r2', 'r3']) // never straight back: a lone card can't loop
     assert.deepEqual(sentTo(905), [])
   })
 
@@ -85,7 +89,7 @@ describe('server', () => {
     assert.ok((await post('/api/act', { id: 'r2', option: 'info' })).pending)
     const dash = await post('/api/admin/act', { id: 'r3', option: 'thanks' }, { 'X-Booked-Session': 'sid' })
     assert.equal(dash.pending.label, 'Thanking C903')
-    assert.deepEqual(await queue(), ['awake']) // held ones are off the glasses
+    assert.deepEqual(await queue(), []) // held ones are off the glasses (and 'awake' is snoozed by Later)
     await sleep(5800)
     assert.deepEqual(sentTo(901), ["Busy right now, I'll get back to you soon."])
     assert.deepEqual(sentTo(902), [INFO])
@@ -94,9 +98,9 @@ describe('server', () => {
     assert.equal(r1.status, 'new')
     assert.equal(r1.promised, true)
     assert.ok(Math.abs(r1.snooze - (Date.now() + 30 * MIN)) < 10_000)
-    assert.deepEqual(await queue(), ['awake'])
+    assert.deepEqual(await queue(), [])
     const board = (await (await s.api('/api/admin/state', { headers: { 'X-Booked-Session': 'sid' } })).json()).reqs
-    assert.deepEqual(board.map((r: any) => [r.id, !!r.snooze]), [['asleep', true], ['r1', true], ['awake', false]])
+    assert.deepEqual(board.map((r: any) => [r.id, !!r.snooze]), [['asleep', true], ['r1', true], ['awake', true]])
     assert.match(board[1].note, /Promised a reply$/)
   })
 
@@ -108,6 +112,6 @@ describe('server', () => {
     assert.equal((await post('/api/act', { id: 'awake', option: 'info' })).toast, 'Add prices & info in the dashboard first')
     await sleep(300)
     assert.deepEqual(sentTo(905), [])
-    assert.deepEqual(await queue(), ['awake'])
+    assert.deepEqual(await queue(), [])
   })
 })
