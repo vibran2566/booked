@@ -102,16 +102,20 @@ export async function planRequest(o: {
 export type Option = { id: string; label: string }
 const NOTE: Partial<Record<Asked['why'], string>> = { taken: 'is taken', past: 'has passed', 'too soon': 'is too soon', closed: 'is outside hours' }
 type CardReq = { intent: Intent; slots: number[]; already?: boolean; asked?: Asked; proposal?: Proposal; promised?: boolean; picked?: number; old?: boolean }
-// Answers per card: with Busy and Later that is 4 rows, leaving the 5th for "Reply by
-// voice", so the list never scrolls (scrolling is slow on the glasses).
+// Answers per card: with the fixed tail (Busy, Remind me, Clear) that is 5 rows, so the
+// list never scrolls (scrolling is slow on the glasses). Voice is press-and-hold.
 const ANSWERS = 2
+const hm = (t: number) => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
 
 // The card's rows and a one-line note: their current booking when moving, why the
 // time they asked for isn't offered, a reply they were promised.
-// info: the owner has set "Prices & info" in the dashboard.
-export function card(r: CardReq, appt: Interval | undefined, now: number, info = false): { note?: string; options: Option[] } {
+// info: the owner has set "Prices & info" in the dashboard. busyUntil: when the current client ends.
+// Every card ends with the same three rows; labels say what the customer gets.
+export function card(r: CardReq, appt: Interval | undefined, now: number, info = false, busyUntil?: number): { note?: string; options: Option[] } {
+  const clear = { id: 'skip', label: 'Clear (send nothing)' }
   // Past Telegram's 24 h reply window nothing Booked sends would arrive: only clear it away.
-  if (r.old) return { note: "Too old for Booked to reply: text them yourself", options: [{ id: 'skip', label: 'Dismiss' }, { id: 'later', label: 'Later, no message' }] }
+  if (r.old) return { note: 'Too old for Booked to reply: text them yourself', options: [clear] }
+  const verb = r.intent === 'move' && appt ? 'Move to' : 'Book'
   const p = r.proposal
   const options: Option[] = []
   const notes: string[] = []
@@ -120,26 +124,25 @@ export function card(r: CardReq, appt: Interval | undefined, now: number, info =
   else {
     // A plain-bot customer tapped one of the offered times: confirming it is one tap.
     const picked = r.picked && r.picked > now && r.slots.includes(r.picked) ? r.picked : undefined
-    if (picked) options.push({ id: `slot:${picked}`, label: `${r.intent === 'move' ? 'Move to' : 'Book'} ${label(picked, now)} (they picked)` })
+    if (picked) options.push({ id: `slot:${picked}`, label: `${verb} ${label(picked, now)} (their choice)` })
     if (p && appt) notes.push(`Said no to ${label(p.start, now)}`)
     const a = r.asked
     const why = a && (a.start <= now ? 'has passed' : NOTE[a.why])
     // Out of hours but free: the owner may still take it.
-    if (a && !why) options.push({ id: `slot:${a.start}`, label: `${label(a.start, now)} (${a.why})` })
+    if (a && !why) options.push({ id: `slot:${a.start}`, label: `${verb} ${label(a.start, now)} (${a.why})` })
     else if (a) notes.push(`${label(a.start, now)} ${why}`)
     if ((r.intent === 'book' || r.intent === 'move') && !options.length && !r.slots.some(t => t > now)) notes.push('No free times found')
     const slots = r.slots.filter(t => t > now && t !== picked).slice(0, ANSWERS) // the splice below caps all answers at ANSWERS
-    options.push(...slots.map(t => ({ id: `slot:${t}`, label: label(t, now) })))
-    if (r.intent === 'cancel' && appt) options.push({ id: 'cancel', label: `Cancel ${label(appt.start, now)}` })
-    if (r.already && appt) options.unshift({ id: 'confirm', label: `Already booked ${label(appt.start, now)}` })
+    options.push(...slots.map(t => ({ id: `slot:${t}`, label: `${verb} ${label(t, now)}` })))
+    if (r.intent === 'cancel' && appt) options.push({ id: 'cancel', label: `Cancel their ${label(appt.start, now)}` })
+    if (r.already && appt) options.unshift({ id: 'confirm', label: `Say they're booked ${label(appt.start, now)}` })
     else if (p && appt && r.intent !== 'cancel' && !options.length) options.push({ id: 'confirm', label: `Keep ${label(appt.start, now)}` })
     // Questions and "running late sorry": the owner's own text, or a fixed thanks.
-    if (r.intent === 'other') options.push({ id: 'info', label: info ? 'Send prices & info' : 'Add prices in dashboard' }, { id: 'thanks', label: 'Thanks, see you!' })
+    if (r.intent === 'other') options.push(...(info ? [{ id: 'info', label: 'Send prices & info' }] : []), { id: 'thanks', label: 'Say thanks' })
   }
   if (r.promised) notes.push('Promised a reply')
-  // Busy messages them and brings the card back later; Later sends nothing.
-  options.splice(ANSWERS, Infinity, { id: 'busy', label: 'Busy, reply later' }, { id: 'later', label: 'Later, no message' })
-  // Nothing to answer (no times, no quick replies): it must still be clearable from the glasses.
-  if (options.length === 2) options.push({ id: 'skip', label: 'Dismiss' })
+  // Busy messages them and brings the card back then; Remind me and Clear send nothing.
+  const busy = `Busy: say I'll reply ${busyUntil && busyUntil > now ? `by ${hm(busyUntil)}` : 'soon'}`
+  options.splice(ANSWERS, Infinity, { id: 'busy', label: busy }, { id: 'later', label: 'Remind me in 15 min' }, clear)
   return { note: notes.join(' · ') || undefined, options }
 }

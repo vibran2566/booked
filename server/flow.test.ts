@@ -13,20 +13,25 @@ describe('card', () => {
   const now = new Date(2026, 10, 24, 10, 0).getTime()
   const ids = (c: ReturnType<typeof card>) => c.options.map(o => o.id)
 
-  test('at most 4 rows (the 5th is for voice): two answers, Busy, Later', () => {
+  test('at most 5 rows: two answers, then always Busy, Remind me, Clear', () => {
     const slots = [1, 2, 3, 4].map(h => now + h * 60 * MIN)
-    assert.deepEqual(ids(card({ intent: 'book', slots }, undefined, now)), [`slot:${slots[0]}`, `slot:${slots[1]}`, 'busy', 'later'])
-    assert.deepEqual(ids(card({ intent: 'book', slots: [] }, undefined, now)), ['busy', 'later', 'skip']) // nothing to answer: Dismiss
+    const c = card({ intent: 'book', slots }, undefined, now)
+    assert.deepEqual(ids(c), [`slot:${slots[0]}`, `slot:${slots[1]}`, 'busy', 'later', 'skip'])
+    assert.deepEqual(c.options.map(o => o.label).slice(2), ["Busy: say I'll reply soon", 'Remind me in 15 min', 'Clear (send nothing)'])
+    assert.match(c.options[0].label, /^Book Today 11:00 AM$/)
+    assert.deepEqual(ids(card({ intent: 'book', slots: [] }, undefined, now)), ['busy', 'later', 'skip'])
+    // With a client now: Busy says when the reply comes, as the message does.
+    assert.equal(card({ intent: 'book', slots }, undefined, now, false, now + 40 * MIN).options[2].label, "Busy: say I'll reply by 10:40 AM")
     // Past Telegram's 24 h reply window: only clear it away.
     const old = card({ intent: 'book', slots, old: true }, undefined, now)
-    assert.deepEqual(ids(old), ['skip', 'later'])
+    assert.deepEqual(ids(old), ['skip'])
     assert.match(old.note!, /Too old for Booked to reply/)
   })
 
-  test('questions get prices & info and thanks; without info text the row says where to add it', () => {
+  test('questions get prices & info (only when set) and thanks', () => {
     const q = { intent: 'other' as const, slots: [] }
-    assert.deepEqual(card(q, undefined, now, true).options.map(o => o.label), ['Send prices & info', 'Thanks, see you!', 'Busy, reply later', 'Later, no message'])
-    assert.equal(card(q, undefined, now).options[0].label, 'Add prices in dashboard')
+    assert.deepEqual(card(q, undefined, now, true).options.map(o => o.label).slice(0, 2), ['Send prices & info', 'Say thanks'])
+    assert.equal(card(q, undefined, now).options[0].label, 'Say thanks')
   })
 
   test('moves show the current booking; a promised reply is marked', () => {

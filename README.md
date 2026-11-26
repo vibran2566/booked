@@ -22,7 +22,7 @@ npm run demo
 
 The demo server starts on http://127.0.0.1:8788 with a sample barbershop: five customer requests and a week of bookings and blocked time. It never contacts Telegram; the replies it would send are printed in the terminal.
 
-- **Glasses**, in the simulator: `npx evenhub-simulator "http://127.0.0.1:8788/?token=demo"`. On home, click opens the oldest request (or the menu when none wait); click picks a row; double-click goes back (from a card, to the menu). Every reply waits 5 seconds on home ("Booking Jordan Tmrw 4:45 PM in 5s"); click to undo. Then the next request opens by itself. "Later, no message" sends a card to the back of the queue; "Busy, reply later" tells the customer and brings the card back when the current client is done.
+- **Glasses**, in the simulator: `npx evenhub-simulator "http://127.0.0.1:8788/?token=demo"`. On home, click opens the menu; its first row, "Answer Jordan (+2 more)", is pre-selected. Click picks a row; double-click goes back one level (card → menu → home; day → days → menu). Every card ends with the same three rows: "Busy: say I'll reply by 12:40 PM" (tells the customer, brings the card back when the current client is done), "Remind me in 15 min" and "Clear (send nothing)". Press and hold on a card to answer by voice. Every reply waits 5 seconds on home ("Booking Jordan Tmrw 4:45 PM in 5s"); click to undo. Then the next request opens by itself.
 - **Owner dashboard**: http://127.0.0.1:8788/admin?login=demo (the link works once per demo run).
 - **Privacy page**: http://127.0.0.1:8788/privacy
 
@@ -86,7 +86,7 @@ You need a Telegram account with Telegram Premium (Telegram Business requires it
 - Telegram details the server handles:
   - **Edits and deletes.** A customer who edits a message gets their open card re-read from the new text; deleting the messages behind a card drops it (`edited_business_message`, `deleted_business_messages`, `edited_message`).
   - **Bot rights.** The setup checklist says when the owner hasn't allowed "Reply to messages" under Chatbots, and the glasses say "Not sent: allow replies in Telegram" instead of failing silently. With "Mark messages as read" allowed, a chat answered from the glasses shows as read on the phone (`readBusinessMessage`).
-  - **Plain-bot customers pick a time.** They get an instant "Got it" with the free times as buttons. A tap puts "Book Thu 5:30 PM (they picked)" first on the glasses card; the owner still confirms. A time taken meanwhile is replaced with the free ones.
+  - **Plain-bot customers pick a time.** They get an instant "Got it" with the free times as buttons. A tap puts "Book Thu 5:30 PM (their choice)" first on the glasses card; the owner still confirms. A time taken meanwhile is replaced with the free ones.
   - **Mini App.** The dashboard takes Telegram's theme colours, header colour and safe areas, uses Telegram's Back button for its sheets, and adds haptics on confirm and undo. Mini App sign-in data is accepted for 1 hour.
   - Telegram allows callback buttons on messages a bot sends for a Business account (only Web App and inline-query buttons are excluded), so the same pick-a-time buttons could go out in Business chats as part of an owner-sent reply. Not built yet: Business replies stay plain text.
 - Keys (`TELEGRAM_BOT_TOKEN`, `OPENAI_API_KEY`, `google-client.json`) are read only by the server. The `.ehpk` holds HTML, JavaScript and the server's address.

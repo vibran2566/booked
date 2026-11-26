@@ -559,6 +559,7 @@ function cards(ownerId: number, now = Date.now()) {
   const held = new Set([...pending.values()].filter(p => p.ownerId === ownerId).map(p => p.reqId))
   const info = !!db.biz[ownerId].info
   const order = (r: Req) => Math.max(r.at, r.queued ?? 0)
+  const busyUntil = booked(ownerId).find(a => a.start <= now && a.end > now)?.end // what "Busy" promises, as in answer()
   return db.reqs
     .filter(r => r.ownerId === ownerId && r.status === 'new' && !held.has(r.id))
     .sort((a, b) => order(a) - order(b))
@@ -569,7 +570,7 @@ function cards(ownerId: number, now = Date.now()) {
       const snooze = r.snooze && r.snooze > now ? r.snooze : undefined
       // Telegram lets a business bot answer only within 24 h of the customer's last message.
       const old = r.via === 'business' && now - Math.max(r.at, lastIn.get(chatKey(ownerId, r.chatId)) ?? 0) > 23 * 60 * MIN
-      return { id: r.id, name, text, full: r.text, gist: r.gist, at: r.at, intent: r.intent, snooze, old, ...card({ ...r, old }, upcoming(ownerId, r.chatId), now, info) }
+      return { id: r.id, name, text, full: r.text, gist: r.gist, at: r.at, intent: r.intent, snooze, old, ...card({ ...r, old }, upcoming(ownerId, r.chatId), now, info, busyUntil) }
     })
 }
 
@@ -598,7 +599,7 @@ function state(ownerId: number) {
     pending: latest && { id: latest.id, label: latest.label, sendAt: latest.sendAt },
     notice: notices.get(ownerId),
     serverNow: now, // the glasses count down against this, not their own clock
-    voice: voiceReady, // the glasses offer "Reply by voice"
+    voice: voiceReady, // the glasses offer answering by voice and voice commands
   }
 }
 

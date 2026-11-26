@@ -128,8 +128,8 @@ describe('telegram', () => {
     assert.match(calls('editMessageText', 900)[0].text, /^You picked .* Shop will confirm shortly\.$/)
     assert.equal(calls('editMessageText', 900)[0].reply_markup, undefined)
     const [card] = (await cards()).filter((c: any) => c.intent === 'book')
-    assert.match(card.options[0].label, /^Book .* \(they picked\)$/)
-    assert.equal(card.options.length, 4) // picked + one more time + Busy + Later; the glasses add "Reply by voice" as the 5th
+    assert.match(card.options[0].label, /^Book .* \(their choice\)$/)
+    assert.equal(card.options.length, 5) // picked + one more time + Busy, Remind me, Clear
     assert.deepEqual(calls('sendMessage', 900).length, 2) // nothing booked yet
 
     assert.ok((await act(card.id, card.options[0].id)).pending)

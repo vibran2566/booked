@@ -132,7 +132,12 @@ async function refresh() {
   lastNotice = Math.max(lastNotice, at)
 }
 
-// ---------- Home: one or two quiet lines; a tap opens the oldest request, or the buttons ----------
+// ---------- Navigation ----------
+// Home: one or two quiet lines. A tap always opens the menu (or undoes, while the
+// countdown says "Tap to undo"). Double-tap always goes back to a fixed parent:
+//   home -> exit · menu -> home · card -> menu · days -> menu · day -> days
+//   appt -> day · move/late -> appt (late from the menu -> menu) · voice -> its card or home
+// Every card ends with Busy, Remind me in 15 min, Clear (server/plan.ts card()).
 
 function status(s: State): string {
   return fails >= 2 ? `${line(s)} · offline` : line(s)
@@ -155,7 +160,7 @@ const undoable = (s: State) => !!s.pending && s.pending.sendAt > Date.now() + sk
 // The second line says what a tap does right now, and only when it matters.
 function homeText(s: State): string {
   const n = s.requests.length
-  const hint = undoable(s) ? 'Tap to undo' : n ? `> ${n} new request${n > 1 ? 's' : ''} · tap` : ''
+  const hint = undoable(s) ? 'Tap to undo' : n ? `${n} request${n > 1 ? 's' : ''} waiting · tap` : ''
   return hint ? `${status(s)}\n${hint}` : status(s)
 }
 
@@ -167,24 +172,25 @@ async function renderHome() {
   statusShown = content
 }
 
-// The buttons: a tap on home with nothing waiting, or a double-tap on a card. Double-tap goes back to the quiet view.
+// The menu: a tap on home, or a double-tap on a card. The first row (the oldest request) is pre-selected.
 async function openMenu() {
   if (!state) return
-  const n = state.requests.length
+  const [first, ...more] = state.requests
+  const late = state.late?.reach === 'ok' ? state.late : null // Booked can't text them: no row (Tell all names whom it skipped)
   rows = [
-    ...(n ? [{ id: 'requests', label: `> ${n} new request${n > 1 ? 's' : ''}` }] : []),
+    ...(first ? [{ id: 'requests', label: `Answer ${first.name}${more.length ? ` (+${more.length} more)` : ''}` }] : []),
     { id: 'schedule', label: 'Schedule' },
-    ...(state.late ? [{ id: 'late', label: state.late.reach === 'ok' ? `Running late · ${state.late.name}` : `Running late · text ${state.late.name} yourself` }] : []),
-    ...(state.lateAll > 1 ? [{ id: 'lateAll', label: 'Running late · everyone left today' }] : []),
-    ...(state.voice ? [{ id: 'command', label: 'Speak a command' }] : []), // voice
+    ...(late ? [{ id: 'late', label: `Tell ${late.name} I'm running late` }] : []),
+    ...(state.lateAll > 1 ? [{ id: 'lateAll', label: `Tell all ${state.lateAll} today I'm running late` }] : []),
+    ...(state.voice ? [{ id: 'command', label: 'Voice command' }] : []), // voice
   ]
-  await show('menu', { textObject: [text(1, 'menu-status', 0, 40, status(state))], listObject: [list(2, 'menu', 40, rows.length, rows.map(o => o.label))] })
+  await show('menu', { textObject: [text(1, 'menu-status', 0, 40, `Menu · ${status(state)}`)], listObject: [list(2, 'menu', 40, rows.length, rows.map(o => o.label))] })
 }
 
 // ---------- Request card ----------
-// Up to two answers (times, cancel, prices...), "Busy" and "Later": the server's
-// card() keeps it to at most 5 rows. The list is sized to fit every row, so it
-// never scrolls (scrolling is slow on the glasses).
+// Up to two answers (times, cancel, prices...), then Busy, Remind me, Clear: the
+// server's card() keeps it to at most 5 rows. The list is sized to fit every row,
+// so it never scrolls (scrolling is slow on the glasses).
 
 const age = (at: number) => {
   const m = Math.floor((Date.now() + skew - at) / 60_000)
@@ -192,7 +198,6 @@ const age = (at: number) => {
 }
 
 // voice: reply by voice and spoken commands (src/voice.ts); its screens show through here and return to the card or home.
-const VOICE_ROW = { id: 'voice', label: 'Reply by voice' }
 const voiceUi: VoiceUi = {
   bridge,
   api,
@@ -215,14 +220,17 @@ const voiceUi: VoiceUi = {
 
 async function openRequest(r: Request) {
   open = r
-  // The server sends at most 4 rows (2 answers + Busy + Later); voice adds the 5th.
-  rows = state?.voice && !r.old ? [...r.options, VOICE_ROW] : r.options // too old to reply: no voice reply either
+  rows = r.options
   // The server sized r.text so "Maria · 6m: <text>" fits one line.
   const line = `${r.name} · ${age(r.at)}: ${r.text}`
-  // A note ("Has Today 12:00 PM") takes a second line; 5 rows still fit below it (74 + 5 * 42 <= 288).
-  const head = r.note ? 74 : 40
+  // The second line: the note ("Has Today 12:00 PM") and the voice hint, when both fit
+  // one line; 5 rows still fit below it (74 + 5 * 42 <= 288). Too old to reply: no voice.
+  const hint = state?.voice && !r.old ? 'Hold to answer by voice' : ''
+  const both = [r.note, hint].filter(Boolean).join(' · ')
+  const second = both.length <= 56 ? both : r.note
+  const head = second ? 74 : 40
   await show('request', {
-    textObject: [text(1, 'msg', 0, head, r.note ? `${line}\n${r.note}` : line)],
+    textObject: [text(1, 'msg', 0, head, second ? `${line}\n${second}` : line)],
     listObject: [list(2, 'options', head, rows.length, rows.map(o => o.label))],
   })
 }
@@ -254,8 +262,8 @@ async function openDay(i: number) {
   const d = state!.days[i]
   dayAppts = d.appts
   rows = d.appts.map(a => ({ id: a.id, label: a.row }))
-  if (i === 0 && state!.walkIn) rows.push({ id: 'walkin', label: `+ Walk-in at ${state!.walkIn}` })
-  if (!rows.length) rows = [{ id: 'back', label: 'Nothing booked' }]
+  if (i === 0 && state!.walkIn) rows.push({ id: 'walkin', label: `Add walk-in at ${state!.walkIn}` })
+  if (!rows.length) rows = [{ id: 'back', label: 'Nothing booked · tap to go back' }]
   await show('day', {
     textObject: [text(1, 'title', 0, 40, d.label)],
     listObject: [list(2, 'day', 40, Math.min(rows.length, 5), rows.map(o => o.label))],
@@ -267,10 +275,10 @@ async function openAppt(a: Appt) {
   // Said up front when Booked can't message them, instead of failing after the 5 s hold.
   const note = !a.block && a.reach !== 'ok' ? noText(a.reach, a.name) : ''
   rows = a.block
-    ? [{ id: 'cancel', label: 'Remove from schedule' }]
+    ? [{ id: 'cancel', label: 'Remove blocked time' }]
     : note
-      ? [{ id: 'cancel', label: a.reach === 'none' ? 'Cancel (no message)' : 'Cancel (text them yourself)' }]
-      : [{ id: 'move', label: 'Ask to move' }, { id: 'cancel', label: 'Cancel' }, ...(a.late ? [{ id: 'late', label: 'Running late' }] : [])]
+      ? [{ id: 'cancel', label: 'Remove (send nothing)' }]
+      : [{ id: 'move', label: 'Ask to move…' }, { id: 'cancel', label: 'Cancel and tell them' }, ...(a.late ? [{ id: 'late', label: "Tell them I'm running late" }] : [])]
   const head = note ? 74 : 40
   await show('appt', {
     textObject: [text(1, 'title', 0, head, note ? `${a.name} · ${a.when}\n${note}` : `${a.name} · ${a.when}`)],
@@ -280,7 +288,7 @@ async function openAppt(a: Appt) {
 
 async function openMove(a: Appt) {
   const { slots } = await api<{ slots: { start: number; label: string }[] }>(`/api/appt/slots?id=${a.id}`)
-  rows = slots.length ? slots.map(t => ({ id: String(t.start), label: t.label })) : [{ id: 'back', label: 'No free times nearby' }]
+  rows = slots.length ? slots.map(t => ({ id: String(t.start), label: t.label })) : [{ id: 'back', label: 'No free times nearby · tap to go back' }]
   await show('move', {
     textObject: [text(1, 'title', 0, 40, `Ask ${a.name} to move to:`)],
     listObject: [list(2, 'move', 40, rows.length, rows.map(o => o.label))],
@@ -334,25 +342,25 @@ async function onEvent(e: EvenHubEvent) {
   }
 
   if (types.includes(OsEventTypeList.DOUBLE_CLICK_EVENT)) {
-    // Back one level; from home, exit. A card goes to the menu (home taps open cards while requests wait).
+    // Back to the fixed parent (see Navigation above); from home, exit.
     if (screen === 'home' || screen === 'pair') await bridge.shutDownPageContainer(1)
-    else if (screen === 'request') await openMenu()
+    else if (screen === 'request' || screen === 'days') await openMenu()
     else if (screen === 'menu') await renderHome()
     else if (screen === 'day') await openDays()
     else if (screen === 'appt') await openDay(day)
     else if ((screen === 'move' || screen === 'late') && appt) await openAppt(appt)
+    else if (screen === 'late') await openMenu()
     else await renderHome()
     return
   }
-  // Home is a text view: a tap undoes the held action, else opens the oldest request, else the menu.
+  // Home is a text view: a tap undoes the held action, else opens the menu.
   if (screen === 'home' && types.includes(OsEventTypeList.CLICK_EVENT)) {
     busy = true
     try {
       if (state && undoable(state)) {
         flash((await api<{ toast: string }>('/api/undo', { id: state.pending!.id })).toast)
         await refresh()
-      } else if (state?.requests[0]) return void (await openRequest(state.requests[0]))
-      else return void (await openMenu())
+      } else return void (await openMenu())
     } catch (err) {
       flash(plain(err, 'undone'))
     } finally {
@@ -371,20 +379,18 @@ async function onEvent(e: EvenHubEvent) {
       if (opt.id === 'requests' && state?.requests[0]) return void (await openRequest(state.requests[0]))
       if (opt.id === 'schedule') return void (await openDays())
       if (opt.id === 'command') return void (await startVoice(voiceUi, null)) // voice
-      appt = null // the late screen's double-tap goes back home, not to an appointment
+      appt = null // the late screen's double-tap goes back to the menu, not to an appointment
       const late = state?.late
-      if (opt.id === 'late' && late?.reach === 'ok') return void (await openLate(late.id, late.name))
-      if (opt.id === 'late' && late) flash(noText(late.reach, late.name))
+      if (opt.id === 'late' && late) return void (await openLate(late.id, late.name))
       if (opt.id === 'lateAll') return void (await openLate('all', `everyone left today (${state?.lateAll})`))
     } else if (screen === 'request' && open) {
-      if (opt.id === 'voice') return void (await startVoice(voiceUi, open)) // voice
       // Held for 5 s on the server; home shows the countdown, and a tap undoes it.
       // Then the next card opens by itself (see the ticker below).
       const was = open.id
       const r = await api<{ toast?: string; pending?: object }>('/api/act', { id: was, option: opt.id })
       open = null
       auto = !!r.pending
-      if (opt.id === 'later' && !r.pending) {
+      if ((opt.id === 'later' || opt.id === 'skip') && !r.pending) {
         // Nothing to wait for: straight to the next card, if there is another.
         await refresh()
         const next = state!.requests.find(q => q.id !== was)

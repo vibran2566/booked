@@ -14,7 +14,7 @@
     },
     {
       "name": "g2-microphone",
-      "desc": "Records your voice only after you pick Reply by voice, until you tap. The recording goes to your Booked server to be written down and is not kept."
+      "desc": "Records your voice only while you answer by voice or give a voice command, until you let go or tap. The recording goes to your Booked server to be written down and is not kept."
     }
   ],
   "supported_languages": ["en"]
