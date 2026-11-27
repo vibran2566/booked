@@ -266,7 +266,7 @@ async function one(c: Case) {
   const shown = plan ? cardText(plan.full, plan.gist, 50, plan.lang) : ''
   // What the glasses would draw: the note line and the rows answering this message (not the fixed ones every card has).
   const drawn = plan && card(plan, c.booking, now)
-  const rows = drawn ? drawn.options.filter(o => !['busy', 'later', 'skip', 'info', 'thanks'].includes(o.id)).map(o => o.label) : []
+  const rows = drawn ? drawn.options.filter(o => !['more', 'busy', 'later', 'skip', 'info', 'thanks'].includes(o.id)).map(o => o.label) : []
   if (e.row && !e.row.test(rows[0] ?? '')) problems.push(`first row "${rows[0] ?? ''}", wanted ${e.row}`)
   if (e.note && !e.note.test(drawn?.note ?? '')) problems.push(`note "${drawn?.note ?? ''}", wanted ${e.note}`)
   if (plan && plan.lang !== (e.lang ?? 'en')) problems.push(`lang ${plan.lang}, wanted ${e.lang ?? 'en'}`)

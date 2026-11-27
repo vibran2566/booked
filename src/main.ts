@@ -84,7 +84,7 @@ const list = (id: number, name: string, y: number, rows: number, items: string[]
     itemContainer: new ListItemContainerProperty({ itemCount: items.length, itemName: items, itemWidth: W, isItemSelectBorderEn: 1 }),
   })
 
-type Screen = 'home' | 'menu' | 'request' | 'late' | 'days' | 'day' | 'appt' | 'move' | 'pair' | 'voice'
+type Screen = 'home' | 'menu' | 'request' | 'more' | 'late' | 'days' | 'day' | 'appt' | 'move' | 'pair' | 'voice'
 let screen: Screen | null = null
 let state: State | null = null
 let skew = 0 // server clock minus ours, for the undo countdown
@@ -148,7 +148,7 @@ async function refresh() {
 // Home: one or two quiet lines. A tap opens the oldest request (the menu when none
 // wait; undo while the countdown says "Tap to undo"). A long press opens the menu.
 // Double-tap always goes back to a fixed parent:
-//   home -> exit · menu -> home · card -> home · days -> menu · day -> days
+//   home -> exit · menu -> home · card -> home · more times -> card · days -> menu · day -> days
 //   appt -> day · move/late -> appt (late from the menu -> menu) · voice -> its card or home
 // Every card ends with Busy, Remind me in 15 min, Clear (server/plan.ts card()).
 
@@ -256,6 +256,16 @@ async function openRequest(r: Request) {
   await show('request', {
     textObject: [text(1, 'msg', 0, head, second ? `${line}\n${second}` : line)],
     listObject: [list(2, 'options', head, rows.length, rows.map(o => o.label))],
+  })
+}
+
+// More times: other free times for the open card, farther out; picking one is like a card row.
+async function openMore(r: Request) {
+  const { times } = await api<{ times: Option[] }>(`/api/more?id=${r.id}`)
+  rows = times.length ? times : [{ id: 'back', label: 'No other free times · tap to go back' }]
+  await show('more', {
+    textObject: [text(1, 'title', 0, 40, fit(`More times for ${r.name}:`))],
+    listObject: [list(2, 'more', 40, rows.length, rows.map(o => o.label))],
   })
 }
 
@@ -395,6 +405,7 @@ async function onEvent(e: EvenHubEvent) {
     // Back to the fixed parent (see Navigation above); from home, exit.
     if (screen === 'home' || screen === 'pair') await bridge.shutDownPageContainer(1)
     else if (screen === 'days') await openMenu()
+    else if (screen === 'more' && open) await openRequest(open)
     else if (screen === 'menu') await renderHome()
     else if (screen === 'day') await openDays()
     else if (screen === 'appt') await openDay(day)
@@ -431,7 +442,9 @@ async function onEvent(e: EvenHubEvent) {
       const skip = state?.lateSkip ?? []
       const not = skip.length === 1 ? ` (not ${skip[0]})` : skip.length ? ` (${skip.length} can't be texted)` : ''
       if (opt.id === 'lateAll') return void (await openLate('all', `all ${state?.lateAll}${not}`))
-    } else if (screen === 'request' && open) {
+    } else if ((screen === 'request' || screen === 'more') && open) {
+      if (opt.id === 'more') return void (await openMore(open))
+      if (opt.id === 'back') return void (await openRequest(open))
       // Held for 5 s on the server; home shows the countdown, and a tap undoes it.
       // Then the next card opens by itself (see the ticker below).
       const was = open.id

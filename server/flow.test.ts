@@ -3,7 +3,7 @@
 import { test, describe, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { card, cardText } from './plan.ts'
+import { card, cardText, timeRow } from './plan.ts'
 import { fakeTelegram, boot, empty } from './testkit.ts'
 
 const MIN = 60_000
@@ -16,10 +16,10 @@ describe('card', () => {
   test('at most 5 rows: two answers, then always Busy, Remind me, Clear', () => {
     const slots = [1, 2, 3, 4].map(h => now + h * 60 * MIN)
     const c = card({ intent: 'book', slots, when: { days: [], atMin: 11 * 60 } }, undefined, now) // they asked for 11
-    assert.deepEqual(ids(c), [`slot:${slots[0]}`, `ask:${slots[1]}`, 'busy', 'later', 'skip'])
+    assert.deepEqual(ids(c), [`slot:${slots[0]}`, 'more', 'busy', 'later', 'skip'])
     assert.deepEqual(c.options.map(o => o.label).slice(2), ["Busy: say I'll reply soon", 'Remind me in 15 min', 'Clear (send nothing)'])
     assert.match(c.options[0].label, /^Book Today 11:00 AM$/)
-    assert.deepEqual(ids(card({ intent: 'book', slots: [] }, undefined, now)), ['busy', 'later', 'skip'])
+    assert.deepEqual(ids(card({ intent: 'book', slots: [] }, undefined, now)), ['more', 'busy', 'later', 'skip'])
     // With a client now: Busy says when the reply comes, as the message does.
     assert.equal(card({ intent: 'book', slots }, undefined, now, false, now + 40 * MIN).options[2].label, "Busy: say I'll reply by 10:40 AM")
     // Past Telegram's 24 h reply window: only clear it away.
@@ -44,7 +44,7 @@ describe('card', () => {
   test('a time that fits what they asked is booked; any other is asked about first', () => {
     const day = new Date(now).setHours(0, 0, 0, 0)
     const at = (h: number, m = 0) => day + (h * 60 + m) * MIN
-    const rows = (when: object, slots: number[]) => card({ intent: 'book', slots, when: { days: [day], ...when } }, undefined, now).options.slice(0, 2)
+    const rows = (when: object, slots: number[]) => slots.map(t => timeRow({ intent: 'book', when: { days: [day], ...when } }, undefined, t, now))
     // "at 7": 7:00 is what they asked; 7:15 is already a guess.
     assert.deepEqual(rows({ atMin: 19 * 60 }, [at(19), at(19, 15)]), [
       { id: `slot:${at(19)}`, label: 'Book Today 7:00 PM' },
@@ -170,13 +170,47 @@ describe('offered times stay free', () => {
       await sleep(5800)
       const b = (await state()).requests.find((q: any) => q.id === 'b')
       const times = b.options.filter((o: any) => /^(slot|ask):/.test(o.id)).map((o: any) => Number(o.id.split(':')[1]))
-      assert.equal(times.length, 2)
+      assert.equal(times.length, 1) // the card shows one time; More times lists the rest
       assert.ok(times.every((t: number) => t >= at(16) && (t + 45 * MIN <= at(16, 45) || t >= at(17, 30))), String(times.map((t: number) => new Date(t).toTimeString().slice(0, 5))))
       // Nobody left today: "running late" offers nobody, and the API tells nobody.
       const st = await state()
       assert.equal(st.late, null)
       assert.equal(st.lateAll, 0)
       assert.equal((await (await s.api('/api/late', { method: 'POST', headers: auth, body: JSON.stringify({ minutes: 5 }) })).json()).toast, 'No upcoming appointment')
+    } finally {
+      s.stop()
+      tg.close()
+    }
+  })
+})
+
+describe('more times', () => {
+  test('up to 5 other free times, a slot apart, never the card own one; picking one works like a card row', async () => {
+    const tg = await fakeTelegram()
+    const d = new Date()
+    d.setDate(d.getDate() + 1)
+    d.setHours(0, 0, 0, 0)
+    const at = (h: number, m = 0) => d.getTime() + (h * 60 + m) * MIN
+    const s = await boot({
+      ...empty(),
+      biz: { 5: { ownerId: 5, name: 'Shop', hours: { open: 8 * 60, close: 21 * 60, days: [0, 1, 2, 3, 4, 5, 6] }, slotMin: 45 } },
+      devices: { dev: 5 },
+      reqs: [{ id: 'a', ownerId: 5, chatId: 901, via: 'bot', name: 'Ana', text: 'tomorrow at 5?', at: Date.now(), intent: 'book', slots: [at(17)], when: { days: [d.getTime()], atMin: 17 * 60 }, status: 'new' }],
+      appts: [{ id: 't', ownerId: 5, chatId: 903, via: 'business', name: 'Tom', start: at(18), end: at(18, 45), status: 'booked' }],
+    }, tg.url)
+    try {
+      const auth = { Authorization: 'Bearer dev' }
+      const [c] = (await (await s.api('/api/state', { headers: auth })).json()).requests
+      assert.deepEqual(c.options.slice(0, 2).map((o: any) => o.label), [`Book Tmrw 5:00 PM`, 'More times…'])
+      const { times } = await (await s.api('/api/more?id=a', { headers: auth })).json()
+      const starts = times.map((o: any) => Number(o.id.split(':')[1]))
+      assert.ok(times.length >= 1 && times.length <= 5, String(times.length))
+      assert.ok(times.every((o: any) => o.id.startsWith('ask:') && o.label.startsWith('Ask for '))) // none is the 5:00 they named
+      assert.ok(starts.every((t: number) => Math.abs(t - at(17)) >= 45 * MIN), 'a slot away from the card time')
+      assert.ok(starts.every((t: number) => t + 45 * MIN <= at(18) || t >= at(18, 45)), 'Tom at 6 is never offered')
+      assert.ok(starts.every((t: number, i: number) => i === 0 || t - starts[i - 1] >= 45 * MIN), 'a slot apart')
+      assert.ok(starts.every((t: number) => t >= at(8) && t < at(21)), String(times.map((o: any) => o.label))) // plenty free: all on the day they asked
+      assert.ok((await (await s.api('/api/act', { method: 'POST', headers: auth, body: JSON.stringify({ id: 'a', option: times[0].id }) })).json()).pending)
     } finally {
       s.stop()
       tg.close()

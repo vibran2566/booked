@@ -2,12 +2,12 @@ import http from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { extname, normalize } from 'node:path'
 import { db, save, prune, bizFor, id, langOf, type Biz, type Req, type Appt } from './store.ts'
-import { askedTime, label, midnight, pickSlots, type Asked, type Interval, type When } from './time.ts'
+import { askedTime, candidates, label, midnight, nextDays, pickSlots, type Asked, type Interval, type When } from './time.ts'
 import { scheduleDays, moveSlots, walkInSlot, moveText, cancelText, reach, reachNote, proposalBusy, lateList, lateText, lateResult, type Reach } from './schedule.ts'
 import { aiName } from './ai.ts'
 import { voiceReady, transcribe, tidy, wav, silent, words, command, MAX_DICTATION, MAX_NOTE_S, MAX_NOTE_BYTES, type Command } from './voice.ts'
 import { say } from './i18n.ts'
-import { planRequest, card, cardText, cardName } from './plan.ts'
+import { planRequest, card, cardText, cardName, timeRow } from './plan.ts'
 import { authUrl, finishAuth, googleReady, googleBusy, googleInsert, googleMove, googleDelete } from './google.ts'
 import { admin, base, loginLink, readBody } from './admin.ts'
 import { limiter, newCode, offered } from './limits.ts'
@@ -619,6 +619,35 @@ async function refit(ownerId: number) {
   save()
 }
 
+// More times for a card: up to 5 free times other than the one it shows, closest to what they
+// asked first, then farther out (later that day, then the next days). They join the card's
+// offered times, so picking one goes through the same checks as a card row.
+async function moreTimes(ownerId: number, id: string) {
+  const biz = db.biz[ownerId]
+  const r = db.reqs.find(x => x.id === id && x.ownerId === ownerId && x.status === 'new')
+  if (!r) return { times: [] }
+  const now = Date.now()
+  const appt = upcoming(ownerId, r.chatId)
+  const moving = r.intent === 'move' ? appt : undefined
+  const asked = r.when?.days.length ? Math.min(...r.when.days) : r.slots[0] ? midnight(r.slots[0]) : midnight(now)
+  const days = nextDays(Math.max(asked, midnight(now)), 7)
+  const busy = await busyTimes(biz, days[0], days[6] + DAY, moving?.id, r.id)
+  const shown = Number(card(r, appt, now).options.find(o => /^(slot|ask):/.test(o.id))?.id.split(':')[1])
+  const target = r.when?.atMin ?? r.when?.fromMin ?? (r.slots[0] ? (r.slots[0] - midnight(r.slots[0])) / MIN : 12 * 60)
+  const far = (t: number) => (Math.abs(midnight(t) - days[0]) / DAY) * 24 * 60 + Math.abs((t - midnight(t)) / MIN - target)
+  const picked: number[] = []
+  for (const t of candidates({ when: { days }, busy, hours: biz.hours, slotMin: biz.slotMin, now, limit: 0 }).sort((a, b) => far(a) - far(b))) {
+    if (picked.length >= 5) break
+    // A slot apart from each other and from the card's own time, so the list isn't five times 15 minutes apart.
+    if (t === moving?.start || [shown, ...picked].some(p => Math.abs(p - t) < biz.slotMin * MIN)) continue
+    picked.push(t)
+  }
+  picked.sort((a, b) => a - b)
+  r.slots = [...new Set([...r.slots, ...picked])]
+  save()
+  return { times: picked.map(t => timeRow(r, appt, t, now)) }
+}
+
 function state(ownerId: number) {
   const biz = db.biz[ownerId]
   const now = Date.now()
@@ -1071,6 +1100,7 @@ const server = http.createServer(async (req, res) => {
       const what = b.all ? `${n} client${n > 1 ? 's' : ''}` : cardName(to[0].name, to[0].chatId)
       return json(res, 200, { pending: hold(ownerId, `Telling ${what} ${minutes} min late`, undefined, () => late(ownerId, minutes, to)) })
     }
+    if (url.pathname === '/api/more') return json(res, 200, await moreTimes(ownerId, String(url.searchParams.get('id'))))
     if (url.pathname === '/api/appt/slots') return json(res, 200, await apptAction(ownerId, 'slots', { id: url.searchParams.get('id') }))
     const appt = req.method === 'POST' && url.pathname.match(/^\/api\/appt\/(cancel|propose|late)$/)
     if (appt) return json(res, 200, await apptAction(ownerId, appt[1], await readBody(req)))

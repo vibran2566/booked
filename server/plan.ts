@@ -117,6 +117,16 @@ const ANSWERS = 2
 const NOTE_ROOM = 56 // characters of the card's note line that fit on the glasses
 const hm = (t: number) => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
 
+// One time on a card or in More times. Only the exact time they named ("at 7", on the day they
+// said) is booked at once; a time picked for them from a range or a day ("after 4", "tomorrow")
+// is a guess, so it is asked about first ("Does that work?").
+export function timeRow(r: { intent: Intent; when?: When }, appt: Interval | undefined, t: number, now: number): Option {
+  const move = r.intent === 'move' && appt
+  const w = r.when
+  const named = w?.atMin !== undefined && (!w.days.length || w.days.includes(midnight(t))) && (t - midnight(t)) / MIN === w.atMin
+  return named ? { id: `slot:${t}`, label: `${move ? 'Move to' : 'Book'} ${label(t, now)}` } : { id: `ask:${t}`, label: `${move ? 'Ask to move to' : 'Ask for'} ${label(t, now)}` }
+}
+
 // The card's rows and a one-line note: their current booking when moving, why the
 // time they asked for isn't offered, a reply they were promised.
 // info: the owner has set "Prices & info" in the dashboard. busyUntil: when the current client ends.
@@ -132,15 +142,7 @@ export function card(r: CardReq, appt: Interval | undefined, now: number, info =
   const options: Option[] = []
   const notes: string[] = []
   if (r.intent === 'move' && appt) notes.push(`Has ${label(appt.start, now)}`)
-  // Only the exact time they named ("at 7", on the day they said) is booked at once.
-  // Anything picked for them from a range or a day ("after 4", "tomorrow") is a guess, so it is asked about first.
-  const fits = (t: number) => {
-    const w = r.when
-    if (w?.atMin === undefined || (w.days.length && !w.days.includes(midnight(t)))) return false
-    return (t - midnight(t)) / MIN === w.atMin
-  }
-  const row = (t: number) =>
-    fits(t) ? { id: `slot:${t}`, label: `${verb} ${label(t, now)}` } : { id: `ask:${t}`, label: `${verb === 'Book' ? 'Ask for' : 'Ask to move to'} ${label(t, now)}` }
+  const row = (t: number) => timeRow(r, appt, t, now)
   if (p?.yes && (appt || r.intent === 'book')) options.push({ id: `slot:${p.start}`, label: `${verb} ${label(p.start, now)} (they said yes)` })
   else {
     // A plain-bot customer tapped one of the offered times: confirming it is one tap.
@@ -161,6 +163,8 @@ export function card(r: CardReq, appt: Interval | undefined, now: number, info =
     // "Running late sorry": a thanks. A question: the owner's own prices & info, if set.
     if (r.intent === 'other' && notice) options.push({ id: 'thanks', label: 'Say "Thanks, see you soon!"' })
     else if (r.intent === 'other' && info && QUESTION.test(r.text ?? '')) options.push({ id: 'info', label: 'Send prices & info' })
+    // A booking or move: the best answer, then More times (any other time is a guess anyway).
+    if (r.intent === 'book' || r.intent === 'move') options.splice(1, Infinity, { id: 'more', label: 'More times…' })
   }
   // Most important first: the note line is cut to fit one line on the glasses.
   if (r.promised) notes.unshift(r.promisedBy ? `Promised a reply by ${hm(r.promisedBy)}` : 'Promised a reply')

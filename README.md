@@ -4,7 +4,7 @@ Booked lets a barber, trainer or tutor answer appointment requests from Telegram
 
 | Home | A request | Today's schedule |
 |---|---|---|
-| ![Home: who's in the chair, 7 requests waiting](docs/glasses-home.png) | ![Request card: Jordan asks for tomorrow at 4:45: book it, then Busy, Remind me and Clear](docs/glasses-request.png) | ![Today: who's in the chair, the rest of the day and a break](docs/glasses-schedule.png) |
+| ![Home: who's in the chair, 7 requests waiting](docs/glasses-home.png) | ![Request card: Jordan asks for tomorrow at 4:45: book it, More times, then Busy, Remind me and Clear](docs/glasses-request.png) | ![Today: who's in the chair, the rest of the day and a break](docs/glasses-schedule.png) |
 
 Screens from the Even Hub simulator, running the demo below.
 
@@ -22,7 +22,7 @@ npm run demo
 
 The demo server starts on http://127.0.0.1:8788 with a sample barbershop: seven customer requests and a week of bookings and blocked time. It never contacts Telegram; the replies it would send are printed in the terminal.
 
-- **Glasses**, in the simulator: `npx evenhub-simulator "http://127.0.0.1:8788/?token=demo"`. On home, click opens the oldest request (the menu when none wait) and a long press opens the menu (schedule, running late, voice command). Click picks a row; double-click goes back one level (card → home; day → days → menu → home). Every card ends with the same three rows: "Busy: say I'll reply by 12:40 PM" (tells the customer, brings the card back when the current client is done), "Remind me in 15 min" and "Clear (send nothing)". Only the exact time a customer named is booked at once; any other time is asked about first ("Ask for Tmrw 6:15 PM"): they get "I can fit you in tomorrow at 6:15 PM. Does that work?", the time is held for them, and their yes brings the card back as one tap ("Book Tmrw 6:15 PM (they said yes)"). Press and hold on a card to answer by voice. Every reply waits 5 seconds on home ("Booking Jordan Tmrw 4:45 PM in 5s"); click to undo. Then the next request opens by itself.
+- **Glasses**, in the simulator: `npx evenhub-simulator "http://127.0.0.1:8788/?token=demo"`. On home, click opens the oldest request (the menu when none wait) and a long press opens the menu (schedule, running late, voice command). Click picks a row; double-click goes back one level (card → home; day → days → menu → home). Every card ends with the same three rows: "Busy: say I'll reply by 12:40 PM" (tells the customer, brings the card back when the current client is done), "Remind me in 15 min" and "Clear (send nothing)". Only the exact time a customer named is booked at once; any other time is asked about first ("Ask for Tmrw 6:15 PM"): they get "I can fit you in tomorrow at 6:15 PM. Does that work?", the time is held for them, and their yes brings the card back as one tap ("Book Tmrw 6:15 PM (they said yes)"). "More times…" on a booking card lists up to five other free times, nearest first, then farther out. Press and hold on a card to answer by voice. Every reply waits 5 seconds on home ("Booking Jordan Tmrw 4:45 PM in 5s"); click to undo. Then the next request opens by itself.
 - **Owner dashboard**: http://127.0.0.1:8788/admin?login=demo (the link works once per demo run).
 - **Privacy page**: http://127.0.0.1:8788/privacy
 
