@@ -30,6 +30,17 @@ export function wav(pcm: Uint8Array, rate = PCM_RATE): Buffer {
   return Buffer.concat([h, pcm])
 }
 
+// Raw mic PCM (s16le) with no sound louder than a quiet room: nothing was said.
+export function silent(pcm: Uint8Array): boolean {
+  const v = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength)
+  for (let i = 0; i + 1 < pcm.byteLength; i += 2) if (Math.abs(v.getInt16(i, true)) > 600) return false
+  return true
+}
+
+const PROMPT = 'Messages to a small appointment business (barber, trainer, tutor) about bookings, times and prices.'
+// The transcript, or '' when it has no words or is the prompt echoed back (what silence often returns).
+export const words = (said: string) => (!/\p{L}/u.test(said) || said.includes(PROMPT.slice(0, 40)) ? '' : said)
+
 // `file` names the format: OpenAI goes by the extension. Telegram calls voice notes
 // .oga, which OpenAI refuses, though it takes the same Ogg file as .ogg.
 export async function transcribe(audio: Uint8Array, file: string): Promise<string> {
@@ -37,7 +48,7 @@ export async function transcribe(audio: Uint8Array, file: string): Promise<strin
   const form = new FormData()
   form.append('model', STT)
   form.append('file', new Blob([new Uint8Array(audio)]), file.replace(/^.*\//, '').replace(/\.oga$/, '.ogg'))
-  form.append('prompt', 'Messages to a small appointment business (barber, trainer, tutor) about bookings, times and prices.')
+  form.append('prompt', PROMPT)
   const r = await fetch(`${OPENAI}/v1/audio/transcriptions`, { method: 'POST', headers: { Authorization: `Bearer ${KEY}` }, body: form, signal: AbortSignal.timeout(20_000) })
   const j = await r.json()
   if (!r.ok) throw new Error(j.error?.message ?? `HTTP ${r.status}`)

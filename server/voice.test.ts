@@ -7,6 +7,13 @@ import { readFileSync } from 'node:fs'
 import { wav, MAX_DICTATION } from './voice.ts'
 import { fakeTelegram, fakeOpenAI, boot, empty } from './testkit.ts'
 
+// PCM s16le with a steady tone loud enough to count as speech.
+const loud = (n: number) => {
+  const b = new Uint8Array(n)
+  for (let i = 1; i < n; i += 2) b[i] = 0x10 // 4096
+  return b
+}
+
 const MIN = 60_000
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 const NOTE = readFileSync('server/fixtures/voice.oga') // "Hi, can I come in on Thursday at five thirty for a fade?" (Windows TTS, Ogg Opus)
@@ -105,7 +112,7 @@ describe('voice server', () => {
     const req = { id: 'r1', ownerId: 5, chatId: 900, via: 'business', name: 'Maria', text: 'how much is a fade?', at: now, intent: 'other', slots: [], status: 'new' }
     const s = await start({ ...empty(), biz: { 5: owner }, devices: { dev: 5 }, reqs: [req] })
     const post = (path: string, body: BodyInit, auth = 'Bearer dev') => s.api(path, { method: 'POST', headers: { Authorization: auth }, body })
-    const pcm = new Uint8Array(5 * 32000) // 5 s of silence
+    const pcm = loud(5 * 32000) // 5 s of sound
     ai.text = 'Sure, 25 dollars for a fade'
 
     assert.equal((await post('/api/voice', pcm, 'Bearer nope')).status, 401)
@@ -120,6 +127,9 @@ describe('voice server', () => {
     assert.equal(up.name, 'dictation.wav')
     assert.equal(Buffer.from(up.bytes).toString('ascii', 0, 4), 'RIFF')
     assert.equal(up.bytes.length, 44 + pcm.length)
+    // Silence is never sent to the transcriber (it invents text for it): nothing was caught.
+    assert.deepEqual(await (await post('/api/voice?id=r1', new Uint8Array(5 * 32000))).json(), { text: '' })
+    assert.equal(ai.uploads.length, n + 1)
     // Only Maria's chat (900) matters: earlier tests' plain-bot customers get instant "Got it" replies.
     const toMaria = () => tg.sent.filter(m => m.method === 'sendMessage' && m.chat_id === 900)
     assert.deepEqual(toMaria(), []) // nothing went out
@@ -151,7 +161,7 @@ describe('voice server', () => {
     const post = (path: string, body: object) => s.api(path, { method: 'POST', headers: { Authorization: 'Bearer dev' }, body: body instanceof Blob ? body : JSON.stringify(body) })
     const say = async (c: object) => {
       ai.chat = JSON.stringify({ action: 'none', who: null, everyone: false, minutes: null, date: null, time: null, shift_minutes: null, ...c })
-      return (await post('/api/voice?cmd=1', new Blob([new Uint8Array(32000)]))).json()
+      return (await post('/api/voice?cmd=1', new Blob([loud(32000)]))).json()
     }
     const sent = tg.sent.length
     const day = (t: number) => new Date(t).toLocaleDateString('en-CA')

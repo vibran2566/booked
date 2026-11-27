@@ -30,7 +30,8 @@ export function cardText(text: string, gist?: string, room = 50, lang?: string):
   if (g && drawable(g)) return tag + cut(g, room)
   return tag + (drawable(t) ? `"${cut(t, room - 2)}"` : '(message in another language)')
 }
-export const cardName = (name: string) => (drawable(strip(name)) && strip(name) ? strip(name) : 'Customer')
+// No drawable name: "Customer" plus the end of the chat id, so two such customers can be told apart.
+export const cardName = (name: string, chatId?: number) => (drawable(strip(name)) && strip(name) ? strip(name) : chatId ? `Customer ${String(chatId).slice(-3)}` : 'Customer')
 
 const MIN = 60_000
 
@@ -101,10 +102,13 @@ export async function planRequest(o: {
 
 export type Option = { id: string; label: string }
 const NOTE: Partial<Record<Asked['why'], string>> = { taken: 'is taken', past: 'has passed', 'too soon': 'is too soon', closed: 'is outside hours' }
-type CardReq = { intent: Intent; slots: number[]; already?: boolean; asked?: Asked; proposal?: Proposal; promised?: boolean; picked?: number; old?: boolean }
+type CardReq = { intent: Intent; slots: number[]; already?: boolean; asked?: Asked; proposal?: Proposal; promised?: boolean; promisedBy?: number; picked?: number; old?: boolean; text?: string }
+// Asking about prices (or anything, with a question mark): prices & info is the first answer, else thanks is.
+const QUESTION = /\?|price|cost|how much|сколько|цен|стоит|cuánto|precio|combien|prix|quanto|preço|wie viel|preis|fiyat|ne kadar|كم|سعر|कितन|दाम/i
 // Answers per card: with the fixed tail (Busy, Remind me, Clear) that is 5 rows, so the
 // list never scrolls (scrolling is slow on the glasses). Voice is press-and-hold.
 const ANSWERS = 2
+const NOTE_ROOM = 56 // characters of the card's note line that fit on the glasses
 const hm = (t: number) => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
 
 // The card's rows and a one-line note: their current booking when moving, why the
@@ -138,11 +142,16 @@ export function card(r: CardReq, appt: Interval | undefined, now: number, info =
     if (r.already && appt) options.unshift({ id: 'confirm', label: `Say they're booked ${label(appt.start, now)}` })
     else if (p && appt && r.intent !== 'cancel' && !options.length) options.push({ id: 'confirm', label: `Keep ${label(appt.start, now)}` })
     // Questions and "running late sorry": the owner's own text, or a fixed thanks.
-    if (r.intent === 'other') options.push(...(info ? [{ id: 'info', label: 'Send prices & info' }] : []), { id: 'thanks', label: 'Say thanks' })
+    if (r.intent === 'other') {
+      const prices = info ? [{ id: 'info', label: 'Send prices & info' }] : []
+      const thanks = { id: 'thanks', label: 'Say thanks' }
+      options.push(...(QUESTION.test(r.text ?? '') ? [...prices, thanks] : [thanks, ...prices]))
+    }
   }
-  if (r.promised) notes.push('Promised a reply')
+  // Most important first: the note line is cut to fit one line on the glasses.
+  if (r.promised) notes.unshift(r.promisedBy ? `Promised a reply by ${hm(r.promisedBy)}` : 'Promised a reply')
   // Busy messages them and brings the card back then; Remind me and Clear send nothing.
   const busy = `Busy: say I'll reply ${busyUntil && busyUntil > now ? `by ${hm(busyUntil)}` : 'soon'}`
   options.splice(ANSWERS, Infinity, { id: 'busy', label: busy }, { id: 'later', label: 'Remind me in 15 min' }, clear)
-  return { note: notes.join(' · ') || undefined, options }
+  return { note: notes.length ? cut(notes.join(' · '), NOTE_ROOM) : undefined, options }
 }

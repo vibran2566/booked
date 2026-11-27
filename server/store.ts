@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync, renameSync, mkdirSync, copyFileSync } from 'node:fs'
 import { dirname } from 'node:path'
-import type { Asked, Hours, Intent } from './time.ts'
+import type { Asked, Hours, Intent, When } from './time.ts'
 
 export type Biz = {
   ownerId: number
@@ -23,6 +23,7 @@ export type Req = {
   at: number
   intent: Intent
   slots: number[]
+  when?: When // the days and hours they asked about, so new times keep to them
   already?: boolean // they asked for the exact time they're already booked at
   gist?: string // short English summary, shown when the glasses can't draw the text
   lang?: string // language Booked replies in (ISO 639-1), see i18n.ts
@@ -31,6 +32,7 @@ export type Req = {
   queued?: number // when the owner tapped "Later": it waits behind everything that came before
   snooze?: number // hidden from the glasses until then (after "Busy, reply later")
   promised?: boolean // the customer was told the owner will get back to them
+  promisedBy?: number // the time Busy promised a reply by
   msgs?: { id: number; text: string }[] // the Telegram messages behind `text`, so an edit or delete can re-read it
   picked?: number // the time a plain-bot customer tapped; the owner still confirms it
   kb?: number // the bot message holding the customer's time buttons

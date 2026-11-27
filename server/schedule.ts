@@ -47,7 +47,7 @@ export function scheduleDays(mine: Appt[], hours: Hours, now: number, reachOf: (
     return {
       label: `${name} · ${count}`,
       appts: appts.map(a => {
-        const who = cardName(a.name)
+        const who = cardName(a.name, a.chatId)
         const p = a.proposed?.start
         const asked = p ? ` · asked ${midnight(p) === day ? hm(p) : label(p, now)}` : ''
         const row = `${a === cur ? 'Now' : hm(a.start)}  ${a.kind ? `— ${who} —` : who}${asked}`

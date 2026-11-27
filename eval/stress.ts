@@ -77,9 +77,9 @@ const cases: Case[] = [
 
   // ----- days that can't work -----
   W('full-day', 'thursday at 2?', { intent: 'book', slots: true }, undefined, 'Thursday is fully booked: should offer another day'),
-  W('closed-sun', 'sunday at 1?', { intent: 'book', slots: true, asked: 'day off', row: /^Sun 1:00 PM \(day off\)$/ }, undefined, 'closed Sundays: should offer Mon or Sat'),
-  W('after-close', 'tmrw at 9pm', { intent: 'book', day: 'Wed', slots: true, asked: 'after hours', row: /^Tmrw 9:00 PM \(after hours\)$/ }, undefined, 'closes at 7'),
-  W('before-open', 'can i come at 7am friday', { intent: 'book', day: 'Fri', slots: true, asked: 'before open', row: /^Fri 7:00 AM \(before open\)$/ }, undefined, 'opens at 9'),
+  W('closed-sun', 'sunday at 1?', { intent: 'book', slots: true, asked: 'day off', row: /^Book Sun 1:00 PM \(day off\)$/ }, undefined, 'closed Sundays: should offer Mon or Sat'),
+  W('after-close', 'tmrw at 9pm', { intent: 'book', day: 'Wed', slots: true, asked: 'after hours', row: /^Book Tmrw 9:00 PM \(after hours\)$/ }, undefined, 'closes at 7'),
+  W('before-open', 'can i come at 7am friday', { intent: 'book', day: 'Fri', slots: true, asked: 'before open', row: /^Book Fri 7:00 AM \(before open\)$/ }, undefined, 'opens at 9'),
   W('past-today', 'today at 9am?', { intent: ['book', 'other'] }, undefined, 'already past: either a card with later times or a plain one is fine'),
   W('yesterday', 'can i come yesterday lol', { intent: ['book', 'other'], slots: false }),
   W('far-future', 'can i book for christmas eve', { intent: ['book', 'other'], slots: false }, undefined, 'more than 2 weeks out: no times, never this week'),
@@ -186,11 +186,11 @@ const cases: Case[] = [
   W('numbers', '1234', { intent: ['other', 'book'] }, undefined, 'looks like a pairing code sent to the wrong chat'),
 
   // ----- the exact time asked for can't be a normal slot -----
-  { ...W('seven-today', 'can you change me to 7 today', { intent: 'move', asked: 'after hours', row: /^Today 7:00 PM \(after hours\)$/, slots: true }, booking(25, 14, 30), 'real case: Mon 6:06 PM, closes 7, 45-min slots'), now: day(23, 18, 6) },
-  W('after-hours-8', 'can i come at 8pm tmrw', { intent: 'book', asked: 'after hours', row: /^Tmrw 8:00 PM \(after hours\)$/, day: 'Wed' }),
-  W('last-start', 'tomorrow 6:30pm?', { intent: 'book', asked: 'after hours', row: /^Tmrw 6:30 PM \(after hours\)$/ }, undefined, 'last 45-min start is 6:15'),
+  { ...W('seven-today', 'can you change me to 7 today', { intent: 'move', asked: 'after hours', row: /^Move to Today 7:00 PM \(after hours\)$/, slots: true }, booking(25, 14, 30), 'real case: Mon 6:06 PM, closes 7, 45-min slots'), now: day(23, 18, 6) },
+  W('after-hours-8', 'can i come at 8pm tmrw', { intent: 'book', asked: 'after hours', row: /^Book Tmrw 8:00 PM \(after hours\)$/, day: 'Wed' }),
+  W('last-start', 'tomorrow 6:30pm?', { intent: 'book', asked: 'after hours', row: /^Book Tmrw 6:30 PM \(after hours\)$/ }, undefined, 'last 45-min start is 6:15'),
   W('taken-exact', 'can i come tmrw at 2:30', { intent: 'book', asked: 'taken', note: /^Tmrw 2:30 PM is taken$/, day: 'Wed', near: '14:30' }),
-  W('free-exact', 'can i come tmrw at 1', { intent: 'book', asked: false, row: /^Tmrw 1:00 PM$/ }),
+  W('free-exact', 'can i come tmrw at 1', { intent: 'book', asked: false, row: /^Book Tmrw 1:00 PM$/ }),
   W('past-exact', 'can i come at 9 today', { intent: 'book', asked: 'past', note: /^Today 9:00 AM has passed$/, slots: true }),
   { ...W('too-soon', 'can i come at 12', { intent: 'book', asked: 'too soon', note: /^Today 12:00 PM is too soon$/ }), now: day(24, 11, 55) },
   { ...W('taken-move', 'can i move it to 5 tmrw', { intent: 'move', asked: 'taken', note: /^Has Tmrw 12:00 PM · Tmrw 5:00 PM is taken$/, day: 'Wed' }, booking(25, 12, 0)) },
@@ -198,7 +198,7 @@ const cases: Case[] = [
   // ----- "change me to X", same-day moves, very short messages -----
   W('change-me', 'change me to 2 tmrw', { intent: 'move', day: 'Wed', near: '14:00' }, booking(25, 16, 30)),
   W('change-me-none', 'change me to 2 tmrw', { intent: 'book', day: 'Wed', near: '14:00' }, undefined, 'nothing to change: a new booking'),
-  W('same-day-move', 'can i come at 5:45 instead', { intent: 'move', day: 'Tue', row: /^Today 5:45 PM$/ }, booking(24, 15, 0)),
+  W('same-day-move', 'can i come at 5:45 instead', { intent: 'move', day: 'Tue', row: /^Move to Today 5:45 PM$/ }, booking(24, 15, 0)),
   W('same-day-push', 'can we push it an hour', { intent: 'move', day: 'Tue', near: '16:00' }, booking(24, 15, 0)),
   W('short-5', '5?', { intent: 'book', asked: 'taken', note: /^Today 5:00 PM is taken$/, near: '17:00' }),
   W('short-tmr', 'tmr?', { intent: 'book', day: 'Wed', slots: true }),
@@ -211,13 +211,13 @@ const cases: Case[] = [
   W('prop-ok-see', 'ok see you at 1 then', { intent: 'move', row: /^Move to Tmrw 1:00 PM \(they said yes\)$/ }, proposed()),
   W('prop-no', "no sorry can't", { intent: 'other', note: /^Said no to Tmrw 1:00 PM$/, row: /^Keep Tmrw 3:45 PM$/ }, proposed()),
   W('prop-no-2', "that doesn't really work for me", { intent: 'other', note: /^Said no to Tmrw 1:00 PM$/, row: /^Keep Tmrw 3:45 PM$/ }, proposed()),
-  W('prop-counter', 'how about 5?', { intent: 'move', day: 'Wed', near: '17:00', row: /^(?!Move to)/ }, proposed()),
-  W('prop-counter-no', 'no but i could do 2', { intent: 'move', day: 'Wed', near: '14:00', row: /^(?!Move to)/ }, proposed()),
-  W('prop-yes-but', 'yes but 5 would be better', { intent: 'move', near: '17:00', row: /^(?!Move to)/ }, proposed()),
+  W('prop-counter', 'how about 5?', { intent: 'move', day: 'Wed', near: '17:00', row: /^(?!.*they said yes)/ }, proposed()),
+  W('prop-counter-no', 'no but i could do 2', { intent: 'move', day: 'Wed', near: '14:00', row: /^(?!.*they said yes)/ }, proposed()),
+  W('prop-yes-but', 'yes but 5 would be better', { intent: 'move', near: '17:00', row: /^(?!.*they said yes)/ }, proposed()),
   W('prop-unrelated', 'how much is a beard trim?', { intent: 'other', slots: false, row: /^$/ }, proposed()),
-  W('prop-thanks', 'thanks', { intent: ['other', 'ack'], row: /^(?!Move to)/ }, proposed(), 'not an answer: no move row'),
-  W('prop-cancel', 'actually just cancel it', { intent: 'cancel', row: /^Cancel Tmrw 3:45 PM$/ }, proposed()),
-  W('prop-stale', 'yes', { intent: ['ack', 'book', 'other'], row: /^(?!Move to)/ }, { ...iv(25, 15, 45), proposed: { start: day(24, 9, 0), at: NOW - 600 * MIN } }, 'proposal time already passed: ignored'),
+  W('prop-thanks', 'thanks', { intent: ['other', 'ack'], row: /^(?!.*they said yes)/ }, proposed(), 'not an answer: no move row'),
+  W('prop-cancel', 'actually just cancel it', { intent: 'cancel', row: /^Cancel their Tmrw 3:45 PM$/ }, proposed()),
+  W('prop-stale', 'yes', { intent: ['ack', 'book', 'other'], row: /^(?!.*they said yes)/ }, { ...iv(25, 15, 45), proposed: { start: day(24, 9, 0), at: NOW - 600 * MIN } }, 'proposal time already passed: ignored'),
 ]
 
 // ----- run -----
@@ -266,7 +266,7 @@ async function one(c: Case) {
   const shown = plan ? cardText(plan.full, plan.gist, 50, plan.lang) : ''
   // What the glasses would draw: the note line and the rows answering this message (not the fixed ones every card has).
   const drawn = plan && card(plan, c.booking, now)
-  const rows = drawn ? drawn.options.filter(o => !['busy', 'later', 'info', 'thanks'].includes(o.id)).map(o => o.label) : []
+  const rows = drawn ? drawn.options.filter(o => !['busy', 'later', 'skip', 'info', 'thanks'].includes(o.id)).map(o => o.label) : []
   if (e.row && !e.row.test(rows[0] ?? '')) problems.push(`first row "${rows[0] ?? ''}", wanted ${e.row}`)
   if (e.note && !e.note.test(drawn?.note ?? '')) problems.push(`note "${drawn?.note ?? ''}", wanted ${e.note}`)
   if (plan && plan.lang !== (e.lang ?? 'en')) problems.push(`lang ${plan.lang}, wanted ${e.lang ?? 'en'}`)

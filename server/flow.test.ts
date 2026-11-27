@@ -28,10 +28,14 @@ describe('card', () => {
     assert.match(old.note!, /Too old for Booked to reply/)
   })
 
-  test('questions get prices & info (only when set) and thanks', () => {
-    const q = { intent: 'other' as const, slots: [] }
-    assert.deepEqual(card(q, undefined, now, true).options.map(o => o.label).slice(0, 2), ['Send prices & info', 'Say thanks'])
-    assert.equal(card(q, undefined, now).options[0].label, 'Say thanks')
+  test('questions lead with prices & info (only when set); anything else with thanks', () => {
+    const labels = (text: string, info: boolean) => card({ intent: 'other', slots: [], text }, undefined, now, info).options.map(o => o.label).slice(0, 2)
+    assert.deepEqual(labels('how much is a beard trim?', true), ['Send prices & info', 'Say thanks'])
+    assert.deepEqual(labels('running 10 min late sorry', true), ['Say thanks', 'Send prices & info'])
+    assert.equal(labels('how much is a beard trim?', false)[0], 'Say thanks')
+    // A long note is cut to one line, the promise first.
+    const note = card({ intent: 'move', slots: [], promised: true, promisedBy: now + 40 * MIN, proposal: { start: now + 3 * 60 * MIN, yes: false } }, { start: now + 60 * MIN, end: now + 105 * MIN }, now).note!
+    assert.ok(note.startsWith('Promised a reply by 10:40 AM · Has Today 11:00 AM') && note.length <= 56, note)
   })
 
   test('moves show the current booking; a promised reply is marked', () => {
@@ -84,7 +88,7 @@ describe('server', () => {
 
   test('queue: oldest first, snoozed hidden until due, Later hides a card 15 min without a message', async () => {
     assert.deepEqual(await queue(), ['awake', 'r1', 'r2', 'r3'])
-    assert.match((await post('/api/act', { id: 'awake', option: 'later' })).toast, /back in 15 min/)
+    assert.equal((await post('/api/act', { id: 'awake', option: 'later' })).pending.label, 'Hiding C905 for 15 min') // held 5 s with undo, like every answer
     assert.deepEqual(await queue(), ['r1', 'r2', 'r3']) // never straight back: a lone card can't loop
     assert.deepEqual(sentTo(905), [])
   })
@@ -102,11 +106,13 @@ describe('server', () => {
     const r1 = JSON.parse(readFileSync(s.store, 'utf8')).reqs.find((r: any) => r.id === 'r1')
     assert.equal(r1.status, 'new')
     assert.equal(r1.promised, true)
-    assert.ok(Math.abs(r1.snooze - (Date.now() + 30 * MIN)) < 10_000)
+    // Back 5 min before the promised reply is due.
+    assert.ok(Math.abs(r1.promisedBy - (Date.now() + 30 * MIN)) < 10_000)
+    assert.ok(Math.abs(r1.snooze - (Date.now() + 25 * MIN)) < 10_000)
     assert.deepEqual(await queue(), [])
     const board = (await (await s.api('/api/admin/state', { headers: { 'X-Booked-Session': 'sid' } })).json()).reqs
     assert.deepEqual(board.map((r: any) => [r.id, !!r.snooze]), [['asleep', true], ['r1', true], ['awake', true]])
-    assert.match(board[1].note, /Promised a reply$/)
+    assert.match(board[1].note, /^Promised a reply by /)
   })
 
   test('no prices & info set: the row sends nothing; over 600 characters is refused', async () => {
@@ -118,5 +124,42 @@ describe('server', () => {
     await sleep(300)
     assert.deepEqual(sentTo(905), [])
     assert.deepEqual(await queue(), [])
+  })
+})
+
+describe('offered times stay free', () => {
+  test('a booking takes its time off other cards, which get new times in the hours they asked for; late never reaches tomorrow', async () => {
+    const tg = await fakeTelegram()
+    const d = new Date()
+    d.setDate(d.getDate() + 1)
+    d.setHours(0, 0, 0, 0)
+    const at = (h: number, m = 0) => d.getTime() + (h * 60 + m) * MIN
+    const when = { days: [d.getTime()], fromMin: 16 * 60 } // "tomorrow after 4"
+    const r = (id: string, chatId: number) => ({ id, ownerId: 5, chatId, via: 'bot', name: `C${chatId}`, text: 'tomorrow after 4?', at: Date.now(), intent: 'book', slots: [at(16, 45), at(17, 30)], when, status: 'new' })
+    const s = await boot({
+      ...empty(),
+      biz: { 5: { ownerId: 5, name: 'Shop', hours: { open: 8 * 60, close: 21 * 60, days: [0, 1, 2, 3, 4, 5, 6] }, slotMin: 45 } },
+      devices: { dev: 5 },
+      reqs: [r('a', 901), r('b', 902)],
+      appts: [{ id: 't', ownerId: 5, chatId: 903, via: 'business', name: 'Tom', start: at(10), end: at(10, 45), status: 'booked' }], // tomorrow only
+    }, tg.url)
+    try {
+      const auth = { Authorization: 'Bearer dev' }
+      const state = async () => (await s.api('/api/state', { headers: auth })).json()
+      assert.ok((await (await s.api('/api/act', { method: 'POST', headers: auth, body: JSON.stringify({ id: 'a', option: `slot:${at(16, 45)}` }) })).json()).pending)
+      await sleep(5800)
+      const b = (await state()).requests.find((q: any) => q.id === 'b')
+      const times = b.options.filter((o: any) => o.id.startsWith('slot:')).map((o: any) => Number(o.id.slice(5)))
+      assert.equal(times.length, 2)
+      assert.ok(times.every((t: number) => t >= at(16) && (t + 45 * MIN <= at(16, 45) || t >= at(17, 30))), String(times.map((t: number) => new Date(t).toTimeString().slice(0, 5))))
+      // Nobody left today: "running late" offers nobody, and the API tells nobody.
+      const st = await state()
+      assert.equal(st.late, null)
+      assert.equal(st.lateAll, 0)
+      assert.equal((await (await s.api('/api/late', { method: 'POST', headers: auth, body: JSON.stringify({ minutes: 5 }) })).json()).toast, 'No upcoming appointment')
+    } finally {
+      s.stop()
+      tg.close()
+    }
   })
 })

@@ -47,11 +47,12 @@ const req = (name: string, chatId: number, text: string, minsAgo: number, gist?:
   const intent = guessIntent(text)
   const moving = intent === 'move' ? appts.find(a => a.chatId === chatId) : undefined
   const after = moving && /\blater\b/.test(text) ? moving.start + 15 * MIN : undefined
+  const when = parseWhen(text, now) // kept, as for a real message, so new times stay in what they asked
   const slots =
     intent === 'book' || intent === 'move'
-      ? freeSlots({ when: parseWhen(text, now), busy: appts.filter(a => a !== moving), hours, slotMin: 45, now, limit: 3, after })
+      ? freeSlots({ when, busy: appts.filter(a => a !== moving), hours, slotMin: 45, now, limit: 3, after })
       : []
-  return { id: `r${chatId}`, ownerId, chatId, via: 'business', name, text, gist, at: now - minsAgo * MIN, intent, slots, status: 'new' }
+  return { id: `r${chatId}`, ownerId, chatId, via: 'business', name, text, gist, at: now - minsAgo * MIN, intent, slots, when, status: 'new' }
 }
 // Answered messages: Telegram lets Booked write only to chats with a customer message in the last 24 h.
 const wrote = (chatId: number, hoursAgo: number) => ({ ...req('', chatId, 'thanks', hoursAgo * 60), id: `w${chatId}`, status: 'done' })
