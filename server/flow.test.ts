@@ -41,6 +41,22 @@ describe('card', () => {
     assert.ok(note.startsWith('Promised a reply by 10:40 AM · Has Today 11:00 AM') && note.length <= 56, note)
   })
 
+  test('a time that fits what they asked is booked; any other is asked about first', () => {
+    const day = new Date(now).setHours(0, 0, 0, 0)
+    const at = (h: number, m = 0) => day + (h * 60 + m) * MIN
+    const rows = (when: object, slots: number[]) => card({ intent: 'book', slots, when: { days: [day], ...when } }, undefined, now).options.slice(0, 2)
+    // "around 7": 7:15 is close enough, 7:30 is not.
+    assert.deepEqual(rows({ atMin: 19 * 60 }, [at(19, 15), at(19, 30)]), [
+      { id: `slot:${at(19, 15)}`, label: 'Book Today 7:15 PM' },
+      { id: `ask:${at(19, 30)}`, label: 'Ask for Today 7:30 PM' },
+    ])
+    // "after 4": anything from 4 on fits.
+    assert.deepEqual(rows({ fromMin: 16 * 60 }, [at(16, 45), at(18)]).map(o => o.label), ['Book Today 4:45 PM', 'Book Today 6:00 PM'])
+    // Waiting for their answer: said on the card; their yes is one tap.
+    assert.equal(card({ intent: 'book', slots: [at(19, 30)], offer: { start: at(19, 30) } }, undefined, now).note, 'Asked about Today 7:30 PM · no answer yet')
+    assert.equal(card({ intent: 'book', slots: [at(19, 30)], proposal: { start: at(19, 30), yes: true } }, undefined, now).options[0].label, 'Book Today 7:30 PM (they said yes)')
+  })
+
   test('moves show the current booking; a promised reply is marked', () => {
     const appt = { start: now + 2 * 60 * MIN, end: now + 165 * MIN }
     assert.equal(card({ intent: 'move', slots: [] }, appt, now).note, 'Has Today 12:00 PM · No free times found')

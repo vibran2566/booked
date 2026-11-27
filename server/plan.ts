@@ -2,7 +2,7 @@
 // the stress test (eval/stress.ts), so both run exactly the same logic.
 import { readMessage, type Reply } from './ai.ts'
 import { guessLang, toLang, type Lang } from './i18n.ts'
-import { guessIntent, label, midnight, spoken, type Asked, type Interval, type Intent, type When } from './time.ts'
+import { guessIntent, label, midnight, parseWhen, spoken, type Asked, type Interval, type Intent, type When } from './time.ts'
 
 export type Proposal = { start: number; yes: boolean } // the customer's answer to a move we proposed
 export type Plan = { full: string; intent: Intent; when: When; slots: number[]; already: boolean; gist?: string; asked?: Asked; proposal?: Proposal; lang: Lang }
@@ -51,17 +51,18 @@ export async function planRequest(o: {
   ai?: boolean // false: read with the rule parser only
   lang?: string // what we know of their language: earlier messages, else Telegram's app language
   slotsFor: (when: When, moving?: Interval, text?: string) => Promise<{ slots: number[]; asked?: Asked }>
+  offer?: { start: number; at: number; move: boolean } // a time the owner asked them about, awaiting their answer
 }): Promise<Plan | null> {
   // Follow-ups ("yo" then "can I get in at 2:30 wed") join the unanswered request.
   const full = o.prevText ? [...o.prevText.split(' / '), o.text].slice(-4).join(' / ') : o.text
   const b = o.booking
   const minsAgo = b?.made ? Math.round((o.now - b.made) / MIN) : undefined
-  // A move we proposed that is still open, whoever set it.
-  const p = b?.proposed && b.proposed.start > o.now && b.proposed.start !== b.start ? b.proposed : undefined
-  const context = b
-    ? `The customer has a booking ${spoken(b.start, o.now)}${minsAgo !== undefined ? `, confirmed ${minsAgo} min ago` : ''}.` +
-      (p ? ` ${Math.max(0, Math.round((o.now - p.at) / MIN))} min ago we asked them to move it to ${spoken(p.start, o.now)} and are waiting for their answer.` : '')
-    : 'The customer has no booking.'
+  // A time we offered them, or a move we proposed, that is still open, whoever set it.
+  const offer = o.offer && o.offer.start > o.now ? o.offer : undefined
+  const p = offer ?? (b?.proposed && b.proposed.start > o.now && b.proposed.start !== b.start ? b.proposed : undefined)
+  const context =
+    (b ? `The customer has a booking ${spoken(b.start, o.now)}${minsAgo !== undefined ? `, confirmed ${minsAgo} min ago` : ''}.` : 'The customer has no booking.') +
+    (p ? ` ${Math.max(0, Math.round((o.now - p.at) / MIN))} min ago we ${offer && !offer.move ? 'offered them' : 'asked them to move it to'} ${spoken(p.start, o.now)} and are waiting for their answer.` : '')
   let { intent, when, gist, reply, lang: read } = await readMessage(full, o.now, context, o.ai ?? true)
   // A message with no words ("5?", "👍") keeps the language the chat already has.
   const lang = read && /\p{L}/u.test(o.text) ? toLang(read) : guessLang(o.text, o.lang)
@@ -71,12 +72,14 @@ export async function planRequest(o: {
 
   if (p) {
     reply = answer(o.text) ?? reply ?? 'none'
+    // The time in their answer alone: the request it joins ("wed at 3pm? / yes") names one too.
+    const said = o.prevText ? parseWhen(o.text, o.now) : when
     // "yes, but 5 is better" names another time: a counter-offer, not a yes.
-    if (reply === 'yes' && when.atMin !== undefined && when.atMin !== (p.start - midnight(p.start)) / MIN) reply = 'none'
-    if (reply === 'yes') return { full, intent: 'move', when, slots: [p.start], already: false, gist, proposal: { start: p.start, yes: true }, lang }
-    // Turning down our move keeps the booking, unless they explicitly cancel it.
-    const named = when.atMin !== undefined || when.fromMin !== undefined || when.toMin !== undefined
-    if (reply === 'no' && !(intent === 'move' && named) && !(intent === 'cancel' && /cancel/i.test(o.text))) intent = 'other'
+    if (reply === 'yes' && said.atMin !== undefined && said.atMin !== (p.start - midnight(p.start)) / MIN) reply = 'none'
+    if (reply === 'yes') return { full, intent: offer && !offer.move ? 'book' : 'move', when, slots: [p.start], already: false, gist, proposal: { start: p.start, yes: true }, lang }
+    // Turning down our time keeps things as they were, unless they name another time or explicitly cancel.
+    const named = said.atMin !== undefined || said.fromMin !== undefined || said.toMin !== undefined
+    if (reply === 'no' && !((intent === 'move' || (offer && intent === 'book')) && named) && !(intent === 'cancel' && /cancel/i.test(o.text))) intent = 'other'
     if (intent === 'ack') intent = 'other' // we're waiting for an answer: show whatever they send
   }
 
@@ -102,7 +105,7 @@ export async function planRequest(o: {
 
 export type Option = { id: string; label: string }
 const NOTE: Partial<Record<Asked['why'], string>> = { taken: 'is taken', past: 'has passed', 'too soon': 'is too soon', closed: 'is outside hours' }
-type CardReq = { intent: Intent; slots: number[]; already?: boolean; asked?: Asked; proposal?: Proposal; promised?: boolean; promisedBy?: number; picked?: number; old?: boolean; text?: string }
+type CardReq = { intent: Intent; slots: number[]; when?: When; already?: boolean; asked?: Asked; proposal?: Proposal; promised?: boolean; promisedBy?: number; picked?: number; old?: boolean; text?: string; offer?: { start: number } }
 // A message that only lets the owner know ("running 10 min late", "on my way"), in the reply languages: it needs
 // no answer, so its card offers a thanks and no "Busy". Only for messages that aren't a booking, move or cancel.
 const NOTICE = /\blate\b|running behind|on my way|\bomw\b|stuck in traffic|be there in|опазд|опоздаю|задерж|в пути|буду через|запізн|tarde|retras|en camino|llego en|retard|en route|j'arrive|atras|a caminho|chego em|verspät|unterwegs|geç kal|gecik|yoldayım|متأخر|تأخير|في الطريق|देर|लेट|रास्ते में/i
@@ -129,12 +132,23 @@ export function card(r: CardReq, appt: Interval | undefined, now: number, info =
   const options: Option[] = []
   const notes: string[] = []
   if (r.intent === 'move' && appt) notes.push(`Has ${label(appt.start, now)}`)
-  if (p?.yes && appt) options.push({ id: `slot:${p.start}`, label: `Move to ${label(p.start, now)} (they said yes)` })
+  // A time that fits what they asked is booked at once; any other is asked about first ("Does that work?").
+  const fits = (t: number) => {
+    const w = r.when
+    if (!w) return true
+    if (w.days.length && !w.days.includes(midnight(t))) return false
+    const m = (t - midnight(t)) / MIN
+    if (w.atMin !== undefined) return Math.abs(m - w.atMin) <= 15
+    return (w.fromMin === undefined || m >= w.fromMin) && (w.toMin === undefined || m < w.toMin)
+  }
+  const row = (t: number) =>
+    fits(t) ? { id: `slot:${t}`, label: `${verb} ${label(t, now)}` } : { id: `ask:${t}`, label: `${verb === 'Book' ? 'Ask for' : 'Ask to move to'} ${label(t, now)}` }
+  if (p?.yes && (appt || r.intent === 'book')) options.push({ id: `slot:${p.start}`, label: `${verb} ${label(p.start, now)} (they said yes)` })
   else {
     // A plain-bot customer tapped one of the offered times: confirming it is one tap.
     const picked = r.picked && r.picked > now && r.slots.includes(r.picked) ? r.picked : undefined
     if (picked) options.push({ id: `slot:${picked}`, label: `${verb} ${label(picked, now)} (their choice)` })
-    if (p && appt) notes.push(`Said no to ${label(p.start, now)}`)
+    if (p) notes.push(`Said no to ${label(p.start, now)}`)
     const a = r.asked
     const why = a && (a.start <= now ? 'has passed' : NOTE[a.why])
     // Out of hours but free: the owner may still take it.
@@ -142,7 +156,7 @@ export function card(r: CardReq, appt: Interval | undefined, now: number, info =
     else if (a) notes.push(`${label(a.start, now)} ${why}`)
     if ((r.intent === 'book' || r.intent === 'move') && !options.length && !r.slots.some(t => t > now)) notes.push('No free times found')
     const slots = r.slots.filter(t => t > now && t !== picked).slice(0, ANSWERS) // the splice below caps all answers at ANSWERS
-    options.push(...slots.map(t => ({ id: `slot:${t}`, label: `${verb} ${label(t, now)}` })))
+    options.push(...slots.map(row))
     if (r.intent === 'cancel' && appt) options.push({ id: 'cancel', label: `Cancel their ${label(appt.start, now)}` })
     if (r.already && appt) options.unshift({ id: 'confirm', label: `Say they're booked ${label(appt.start, now)}` })
     else if (p && appt && r.intent !== 'cancel' && !options.length) options.push({ id: 'confirm', label: `Keep ${label(appt.start, now)}` })
@@ -152,6 +166,7 @@ export function card(r: CardReq, appt: Interval | undefined, now: number, info =
   }
   // Most important first: the note line is cut to fit one line on the glasses.
   if (r.promised) notes.unshift(r.promisedBy ? `Promised a reply by ${hm(r.promisedBy)}` : 'Promised a reply')
+  if (r.offer && !p) notes.unshift(`Asked about ${label(r.offer.start, now)} · no answer yet`)
   // Busy messages them and brings the card back then; Remind me and Clear send nothing.
   const busy = { id: 'busy', label: `Busy: say I'll reply ${busyUntil && busyUntil > now ? `by ${hm(busyUntil)}` : 'soon'}` }
   options.splice(ANSWERS, Infinity, ...(notice ? [] : [busy]), { id: 'later', label: 'Remind me in 15 min' }, clear)

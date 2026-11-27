@@ -33,6 +33,7 @@ export type Req = {
   snooze?: number // hidden from the glasses until then (after "Busy, reply later")
   promised?: boolean // the customer was told the owner will get back to them
   promisedBy?: number // the time Busy promised a reply by
+  offer?: { start: number; at: number; move: boolean } // a time asked about ("Does that work?"), held for them until they answer
   msgs?: { id: number; text: string }[] // the Telegram messages behind `text`, so an edit or delete can re-read it
   picked?: number // the time a plain-bot customer tapped; the owner still confirms it
   kb?: number // the bot message holding the customer's time buttons

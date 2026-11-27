@@ -67,7 +67,8 @@ const data = {
     req('Alex', 103, 'running 10 min late sorry', 1),
     req('Leo', 204, '(voice) hey, any chance you could fit me in tomorrow morning?', 1), // a voice note, transcribed
     // Read as its English twin (the demo has no model), shown and answered in Arabic.
-    { ...req('Omar', 203, 'tomorrow after 4?', 1), text: 'ممكن موعد بكرة بعد الساعة 4؟', gist: 'Tomorrow after 4?', lang: 'ar' },
+    // 5:30 tomorrow is Nina's: the free times nearest it aren't what he asked, so the card asks first.
+    { ...req('Omar', 203, 'tomorrow at 5:30?', 1), text: 'ممكن موعد بكرة الساعة 5:30؟', gist: 'Tomorrow at 5:30?', lang: 'ar' },
     ...[101, 104, 106, 109, 110, 111, 112, 113, 114].map(c => wrote(c, 3)), // Nina (107) and Ben (115) wrote days ago
   ],
   appts,

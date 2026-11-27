@@ -44,6 +44,30 @@ describe('telegram', () => {
     tg.close()
   })
 
+  test('a time they did not ask for is asked about first; their yes is a one-tap booking', async () => {
+    // 3 PM that day is taken, so the free times nearest it are more than 15 min off.
+    const three = new Date(inDays(2)).setHours(15, 0, 0, 0)
+    const sam = { id: 'a1', ownerId: 5, chatId: 901, via: 'business', name: 'Sam', start: three, end: three + 45 * MIN, status: 'booked' }
+    await start({ ...empty(), biz: { 5: { ...owner, connId: 'c1' } }, devices: { dev: 5 }, appts: [sam] })
+    tg.update({ business_message: biz(900, 31, `${weekday(2)} at 3pm?`) })
+    await waitFor(async () => (await cards()).length === 1)
+    const [card] = await cards()
+    const ask = card.options[0]
+    assert.match(ask.id, /^ask:/)
+    assert.match(ask.label, /^Ask for /)
+    assert.ok((await act(card.id, ask.id)).pending)
+    await waitFor(() => calls('sendMessage', 900).some(m => /^I can fit you in .* Does that work\?/.test(m.text)), 8000)
+    assert.deepEqual(await cards(), []) // off the glasses until they answer
+    assert.equal(db().reqs[0].offer.start, Number(ask.id.slice(4))) // held for them
+
+    tg.update({ business_message: biz(900, 32, 'yes') })
+    await waitFor(async () => (await cards())[0]?.options[0].label.endsWith('(they said yes)'))
+    const [yes] = await cards()
+    assert.equal(yes.options[0].id, ask.id.replace('ask:', 'slot:'))
+    assert.ok((await act(yes.id, yes.options[0].id)).pending)
+    await waitFor(() => calls('sendMessage', 900).some(m => /^Booked you /.test(m.text)), 8000)
+  })
+
   test('business: an edit re-reads the open card, deleting its messages drops it', async () => {
     await start({ ...empty(), biz: { 5: { ...owner, connId: 'c1' } }, devices: { dev: 5 } })
     const day = (n: number) => async () => (await cards())[0]?.options.some((o: any) => o.id.startsWith('slot:') && new Date(Number(o.id.slice(5))).getDate() === inDays(n).getDate())

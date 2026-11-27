@@ -19,6 +19,7 @@ export type Msg =
   | { k: 'ownerCancel'; start: number } // the owner has to cancel
   | { k: 'ownerMove'; start: number } // the owner moved them (dashboard, already agreed)
   | { k: 'ask'; name: string; from: number; to: number } // owner asks them to move
+  | { k: 'offer'; start: number } // owner offers a time that isn't quite what they asked; they answer yes or another time
   | { k: 'late'; start: number; minutes: number } // owner is running late
   | { k: 'thanks' } // acknowledges a message that needs no answer ("running 10 min late sorry")
   // Plain-bot customers only (the bot speaks as itself, never as the owner):
@@ -75,6 +76,7 @@ type Texts = { [K in Msg['k']]: (m: Extract<Msg, { k: K }>, now: number) => stri
 const enTime = (t: number) => fmt('en-US', t, { hour: 'numeric', minute: '2-digit' })
 const en: Texts = {
   booked: (m, now) => `Booked you ${spoken(m.start, now)}. See you then!`,
+  offer: (m, now) => `I can fit you in ${spoken(m.start, now)}. Does that work? Reply yes, or tell me a time that suits you.`,
   moved: (m, now) => `Moved you to ${spoken(m.start, now)}. See you then!`,
   already: (m, now) => `You're already booked ${spoken(m.start, now)}. See you then!`,
   keep: (m, now) => `No problem, keeping you ${spoken(m.start, now)}.`,
@@ -109,6 +111,7 @@ const arWhen = (t: number, now: number) =>
 const arMinutes = (n: number) => (n === 1 ? 'دقيقة' : n === 2 ? 'دقيقتين' : n <= 10 ? `${n} دقائق` : `${n} دقيقة`)
 const ar: Texts = {
   booked: (m, now) => `تم حجز موعدك ${arWhen(m.start, now)}. بانتظارك!`,
+  offer: (m, now) => `يمكنني حجز موعد لك ${arWhen(m.start, now)}. هل يناسبك؟ يمكنك الرد بـ«نعم» أو اقتراح وقت آخر.`,
   moved: (m, now) => `تم تغيير موعدك، الموعد الجديد ${arWhen(m.start, now)}. بانتظارك!`,
   already: (m, now) => `موعدك محجوز بالفعل ${arWhen(m.start, now)}. بانتظارك!`,
   keep: (m, now) => `لا مشكلة، موعدك باقٍ كما هو ${arWhen(m.start, now)}.`,
@@ -141,6 +144,7 @@ const ruNa = (t: number, now: number) => `на ${ruDay(t, now, '')} в ${ruTime(
 const ruV = (t: number, now: number) => `${ruDay(t, now, new Date(t).getDay() === 2 ? 'во ' : 'в ')} в ${ruTime(t)}`
 const ru: Texts = {
   booked: (m, now) => `Готово, вы записаны ${ruNa(m.start, now)}. До встречи!`,
+  offer: (m, now) => `Могу записать вас ${ruNa(m.start, now)}. Подходит? Напишите «да» или предложите удобное время.`,
   moved: (m, now) => `Готово, ваша запись перенесена ${ruNa(m.start, now)}. До встречи!`,
   already: (m, now) => `Вы уже записаны ${ruNa(m.start, now)}. До встречи!`,
   keep: (m, now) => `Хорошо, ваша запись остаётся ${ruNa(m.start, now)}.`,
@@ -173,6 +177,7 @@ const ukNa = (t: number, now: number) => `на ${ukDay(t, now, '')} ${ukO(t)}`
 const ukV = (t: number, now: number) => `${ukDay(t, now, new Date(t).getDay() === 2 ? 'у ' : 'в ')} ${ukO(t)}`
 const uk: Texts = {
   booked: (m, now) => `Готово, вас записано ${ukNa(m.start, now)}. До зустрічі!`,
+  offer: (m, now) => `Можу записати вас ${ukNa(m.start, now)}. Підходить? Напишіть «так» або запропонуйте зручний час.`,
   moved: (m, now) => `Готово, ваш запис перенесено ${ukNa(m.start, now)}. До зустрічі!`,
   already: (m, now) => `Ви вже записані ${ukNa(m.start, now)}. До зустрічі!`,
   keep: (m, now) => `Добре, ваш запис залишається ${ukNa(m.start, now)}.`,
@@ -201,6 +206,7 @@ const esWhen = (t: number, now: number) =>
 const esDe = (w: string) => (w.startsWith('el ') ? `del ${w.slice(3)}` : `de ${w}`) // "del viernes"
 const es: Texts = {
   booked: (m, now) => `¡Listo! Te reservé para ${esWhen(m.start, now)}. ¡Nos vemos!`,
+  offer: (m, now) => `Puedo darte cita para ${esWhen(m.start, now)}. ¿Te funciona? Responde sí o dime otra hora que te venga bien.`,
   moved: (m, now) => `Listo, cambié tu cita para ${esWhen(m.start, now)}. ¡Nos vemos!`,
   already: (m, now) => `Ya tienes cita ${esWhen(m.start, now)}. ¡Nos vemos!`,
   keep: (m, now) => `Sin problema, tu cita sigue ${esWhen(m.start, now)}.`,
@@ -227,6 +233,7 @@ const frWhen = (t: number, now: number) =>
   `${onDay(t, now, { today: "aujourd'hui", tomorrow: 'demain', day: t => fmt('fr', t, { weekday: 'long' }), date: t => fmt('fr', t, { weekday: 'long', day: 'numeric', month: 'long' }) })} à ${hTime(t)}`
 const fr: Texts = {
   booked: (m, now) => `C'est noté, rendez-vous ${frWhen(m.start, now)}. À bientôt !`,
+  offer: (m, now) => `Je peux vous proposer ${frWhen(m.start, now)}. Ça vous va ? Répondez oui, ou proposez-moi un autre horaire.`,
   moved: (m, now) => `C'est fait, votre nouveau rendez-vous : ${frWhen(m.start, now)}. À bientôt !`,
   already: (m, now) => `Vous avez déjà rendez-vous ${frWhen(m.start, now)}. À bientôt !`,
   keep: (m, now) => `Pas de souci, votre rendez-vous reste prévu ${frWhen(m.start, now)}.`,
@@ -256,6 +263,7 @@ const ptWhen = (t: number, now: number, bare = false) => {
 }
 const pt: Texts = {
   booked: (m, now) => `Prontinho, seu horário está marcado ${ptWhen(m.start, now)}. Até lá!`,
+  offer: (m, now) => `Consigo te encaixar ${ptWhen(m.start, now)}. Pode ser? Responda sim ou me diga um horário que funcione para você.`,
   moved: (m, now) => `Pronto, seu horário agora é ${ptWhen(m.start, now)}. Até lá!`,
   already: (m, now) => `Você já tem horário marcado ${ptWhen(m.start, now)}. Até lá!`,
   keep: (m, now) => `Sem problema, seu horário continua ${ptWhen(m.start, now)}.`,
@@ -282,6 +290,7 @@ const deWhen = (t: number, now: number) =>
   `${onDay(t, now, { today: 'heute', tomorrow: 'morgen', day: t => `am ${fmt('de', t, { weekday: 'long' })}`, date: t => `am ${fmt('de', t, { weekday: 'long' })}, ${fmt('de', t, { day: 'numeric', month: 'long' })},` })} um ${deTime(t)}`
 const de: Texts = {
   booked: (m, now) => `Alles klar, Ihr Termin steht: ${deWhen(m.start, now)}. Bis dann!`,
+  offer: (m, now) => `Ich hätte ${deWhen(m.start, now)} einen Termin frei. Passt das? Antworten Sie mit Ja oder nennen Sie mir eine Zeit, die Ihnen passt.`,
   moved: (m, now) => `Erledigt, Ihr Termin ist jetzt ${deWhen(m.start, now)}. Bis dann!`,
   already: (m, now) => `Sie haben schon einen Termin ${deWhen(m.start, now)}. Bis dann!`,
   keep: (m, now) => `Kein Problem, Ihr Termin bleibt ${deWhen(m.start, now)}.`,
@@ -308,6 +317,7 @@ const trWhen = (t: number, now: number) =>
   `${onDay(t, now, { today: 'bugün', tomorrow: 'yarın', day: t => fmt('tr', t, { weekday: 'long' }), date: t => fmt('tr', t, { weekday: 'long', day: 'numeric', month: 'long' }) })} saat ${trTime(t)}`
 const tr: Texts = {
   booked: (m, now) => `Tamamdır, ${trWhen(m.start, now)} için randevunuzu aldım. Görüşmek üzere!`,
+  offer: (m, now) => `Size ${trWhen(m.start, now)} için randevu verebilirim. Uygun mu? Uygunsa evet yazın ya da size uyan bir saat söyleyin.`,
   moved: (m, now) => `Tamamdır, randevunuzu ${trWhen(m.start, now)} olarak değiştirdim. Görüşmek üzere!`,
   already: (m, now) => `Zaten ${trWhen(m.start, now)} için randevunuz var. Görüşmek üzere!`,
   keep: (m, now) => `Sorun değil, randevunuz ${trWhen(m.start, now)} olarak kalıyor.`,
@@ -334,6 +344,7 @@ const hiWhen = (t: number, now: number) =>
   `${onDay(t, now, { today: 'आज', tomorrow: 'कल', day: t => `${fmt('hi', t, { weekday: 'long' })} को`, date: t => `${fmt('hi', t, { weekday: 'long' })}, ${fmt('hi', t, { day: 'numeric', month: 'long' })} को` })} ${hiTime(t)}`
 const hi: Texts = {
   booked: (m, now) => `आपका अपॉइंटमेंट बुक हो गया है: ${hiWhen(m.start, now)}। मिलते हैं!`,
+  offer: (m, now) => `आपके लिए यह समय खाली है: ${hiWhen(m.start, now)}। क्या यह ठीक रहेगा? हाँ लिखें, या अपना सुविधाजनक समय बताएँ।`,
   moved: (m, now) => `आपका अपॉइंटमेंट बदल दिया है, अब ${hiWhen(m.start, now)}। मिलते हैं!`,
   already: (m, now) => `आपका अपॉइंटमेंट पहले से बुक है: ${hiWhen(m.start, now)}। मिलते हैं!`,
   keep: (m, now) => `कोई बात नहीं, आपका अपॉइंटमेंट ${hiWhen(m.start, now)} ही रहेगा।`,

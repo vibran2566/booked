@@ -22,6 +22,7 @@ const msgs = (t: number): Msg[] => [
   { k: 'ownerCancel', start: t },
   { k: 'ownerMove', start: t },
   { k: 'ask', name: 'Maria', from: t - 60 * 60_000, to: t },
+  { k: 'offer', start: t },
   { k: 'late', start: at(25, 16, 20), minutes: 10 },
 ]
 const TIME: Record<Lang, string> = { en: '4:30 PM', ar: '4:30 مساءً', ru: '16:30', es: '16:30', fr: '16h30', pt: '16h30', de: '16:30 Uhr', tr: '16:30', uk: '16:30', hi: 'शाम 4:30' }

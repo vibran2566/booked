@@ -65,7 +65,12 @@ const chatKey = (ownerId: number, chatId: number) => `${ownerId}:${chatId}`
 for (const r of db.reqs) if (r.via === 'business') lastIn.set(chatKey(r.ownerId, r.chatId), Math.max(r.at, lastIn.get(chatKey(r.ownerId, r.chatId)) ?? 0))
 const reachOf = (a: Appt): Reach => reach(a, lastIn.get(chatKey(a.ownerId, a.chatId)), Date.now())
 
-async function busyTimes(biz: Biz, from: number, to: number, skipAppt?: string): Promise<Interval[]> {
+// Times asked about on a card ("Does that work?"), held for that customer until they answer.
+const offerBusy = (biz: Biz, skipReq?: string): Interval[] =>
+  db.reqs.flatMap(r => (r.ownerId === biz.ownerId && r.status === 'new' && r.offer && r.offer.start > Date.now() && r.id !== skipReq ? [{ start: r.offer.start, end: r.offer.start + biz.slotMin * MIN }] : []))
+
+// skipReq: the request being answered, whose own held time counts as free.
+async function busyTimes(biz: Biz, from: number, to: number, skipAppt?: string, skipReq?: string): Promise<Interval[]> {
   // skipAppt: the appointment being moved, so its own time counts as free.
   const skip = db.appts.find(a => a.id === skipAppt)
   const mine = booked(biz.ownerId).filter(a => a !== skip)
@@ -77,12 +82,12 @@ async function busyTimes(biz: Biz, from: number, to: number, skipAppt?: string):
       console.warn('Google busy lookup failed, using Booked calendar only:', (e as Error).message)
     }
   }
-  return [...mine, ...proposalBusy(mine, Date.now(), skip), ...google]
+  return [...mine, ...proposalBusy(mine, Date.now(), skip), ...offerBusy(biz, skipReq), ...google]
 }
 
-async function slotsFor(biz: Biz, when: When, moving?: Appt, text = ''): Promise<{ slots: number[]; asked?: Asked }> {
+async function slotsFor(biz: Biz, when: When, moving?: Appt, text = '', skipReq?: string): Promise<{ slots: number[]; asked?: Asked }> {
   // 8 extra days: freeSlots rolls over to the next week when the asked days are full.
-  const busy = await busyTimes(biz, Math.min(...when.days), Math.max(...when.days) + 8 * DAY, moving?.id)
+  const busy = await busyTimes(biz, Math.min(...when.days), Math.max(...when.days) + 8 * DAY, moving?.id, skipReq)
   const q = { when, busy, hours: biz.hours, slotMin: biz.slotMin, now: Date.now() }
   return { slots: pickSlots({ ...q, moving, text }), asked: askedTime(q) }
 }
@@ -102,16 +107,18 @@ const openReq = (ownerId: number, chatId: number) => db.reqs.find(r => r.ownerId
 
 // Reads a chat's unanswered messages (the last one is the newest) into a card.
 // lang: the language known for this chat so far (earlier messages, else Telegram's app language).
-async function readChat(biz: Biz, chatId: number, msgs: Msgs, lang = langOf(biz.ownerId, chatId)) {
+// offer: a time the owner asked them about; their "yes" to it becomes a one-tap card.
+async function readChat(biz: Biz, chatId: number, msgs: Msgs, lang = langOf(biz.ownerId, chatId), offer?: Req['offer']) {
   const appt = upcoming(biz.ownerId, chatId)
   const plan = await planRequest({
     text: msgs.at(-1)!.text, prevText: msgs.slice(0, -1).map(m => m.text).join(' / ') || undefined, now: Date.now(), booking: appt, ai: aiAllowed(`${biz.ownerId}:${chatId}`), lang,
     slotsFor: (when, moving, full) => slotsFor(biz, when, moving ? appt : undefined, full),
+    offer,
   })
   if (!plan) return null
   const { full, intent, slots, already, gist, asked, proposal, when } = plan
   // snooze cleared: a snoozed request they write to again is back on the glasses at once.
-  return { text: full, at: Date.now(), intent, slots, when, already, gist, asked, proposal, lang: plan.lang, msgs, picked: undefined, snooze: undefined }
+  return { text: full, at: Date.now(), intent, slots, when, already, gist, asked, proposal, lang: plan.lang, msgs, picked: undefined, snooze: undefined, offer: plan.proposal?.yes ? offer : undefined }
 }
 
 // asIs: a line like "(sent a photo)" with nothing to read; it joins the card and keeps any times already offered.
@@ -130,7 +137,7 @@ async function onCustomer(biz: Biz, chatId: number, via: Req['via'], name: strin
   const msgs = [...before, { id: msgId, text }].slice(-4)
   const read = asIs
     ? { text: msgs.map(m => m.text).join(' / '), at: Date.now(), intent: prev?.intent ?? ('other' as const), slots: prev?.slots ?? [], msgs, snooze: undefined }
-    : await readChat(biz, chatId, msgs, langOf(biz.ownerId, chatId) ?? tgLang)
+    : await readChat(biz, chatId, msgs, langOf(biz.ownerId, chatId) ?? tgLang, prev?.offer)
   // Customer texts stay out of the log: only what Booked made of them.
   if (!read) return console.log(`[${biz.name}] message (${text.length} chars) -> ack, not shown`)
   const fresh = !prev || String(prev.slots) !== String(read.slots)
@@ -147,7 +154,7 @@ async function reread(biz: Biz, chatId: number, ids: number[], edited?: string) 
   const r = openReq(biz.ownerId, chatId)
   if (!r?.msgs?.some(m => ids.includes(m.id))) return
   const msgs = edited === undefined ? r.msgs.filter(m => !ids.includes(m.id)) : r.msgs.map(m => (ids.includes(m.id) ? { id: m.id, text: edited } : m))
-  const read = msgs.length ? await readChat(biz, chatId, msgs) : null
+  const read = msgs.length ? await readChat(biz, chatId, msgs, undefined, r.offer) : null
   const fresh = String(r.slots) !== String(read?.slots)
   if (read) Object.assign(r, read)
   else db.reqs = db.reqs.filter(x => x !== r) // gone, or now only "thanks": nothing to answer
@@ -549,6 +556,7 @@ function describe(ownerId: number, reqId: string, option: string): string | unde
   const name = cardName(req.name, req.chatId)
   if (option === 'skip') return `Clearing ${name}`
   if (option === 'later') return `Hiding ${name} for 15 min`
+  if (option.startsWith('ask:')) return offered(req, Number(option.slice(4)), Date.now()) ? `Asking ${name} about ${label(Number(option.slice(4)), Date.now())}` : undefined
   if (option === 'busy') return `Busy reply to ${name}`
   if (option === 'info') return `Sending prices & info to ${name}`
   if (option === 'thanks') return `Thanking ${name}`
@@ -575,7 +583,7 @@ function cards(ownerId: number, now = Date.now()) {
       const name = cardName(r.name, r.chatId)
       const appt = upcoming(ownerId, r.chatId)
       // Times booked (or held for a move request) since the card was made aren't offered; refit() finds new ones.
-      const free = (t: number) => !taken(ownerId, t, t + db.biz[ownerId].slotMin * MIN, r.intent === 'move' ? appt : undefined)
+      const free = (t: number) => !taken(ownerId, t, t + db.biz[ownerId].slotMin * MIN, r.intent === 'move' ? appt : undefined, r.id)
       const asked = r.asked && !free(r.asked.start) ? { ...r.asked, why: 'taken' as const } : r.asked
       // The glasses line is "Maria · 6m: <text>", about 58 characters.
       const text = cardText(r.text, r.gist, Math.max(20, 50 - name.length), r.lang)
@@ -589,9 +597,9 @@ function cards(ownerId: number, now = Date.now()) {
 
 // Whether [start, end) clashes with Booked's calendar or a time held for a move request.
 // moving: the customer's own appointment, which doesn't block their new time.
-function taken(ownerId: number, start: number, end: number, moving?: Appt) {
+function taken(ownerId: number, start: number, end: number, moving?: Appt, skipReq?: string) {
   const mine = booked(ownerId).filter(a => a !== moving)
-  return [...mine, ...proposalBusy(mine, Date.now(), moving)].some(b => b.start < end && b.end > start)
+  return [...mine, ...proposalBusy(mine, Date.now(), moving), ...offerBusy(db.biz[ownerId], skipReq)].some(b => b.start < end && b.end > start)
 }
 
 // Cards whose offered times got taken (by another booking, a walk-in, a move request)
@@ -601,11 +609,11 @@ async function refit(ownerId: number) {
   const now = Date.now()
   for (const r of db.reqs.filter(r => r.ownerId === ownerId && r.status === 'new' && (r.intent === 'book' || r.intent === 'move'))) {
     const moving = r.intent === 'move' ? upcoming(ownerId, r.chatId) : undefined
-    if (!r.slots.some(t => t > now && taken(ownerId, t, t + biz.slotMin * MIN, moving))) continue
+    if (!r.slots.some(t => t > now && taken(ownerId, t, t + biz.slotMin * MIN, moving, r.id))) continue
     // Cards made before `when` was kept: the same days, from the earliest time already offered.
     const when = r.when ?? { days: [...new Set(r.slots.map(midnight))], fromMin: Math.min(...r.slots.map(t => (t - midnight(t)) / MIN)) }
     const picked = r.picked
-    Object.assign(r, await slotsFor(biz, when, moving, r.text))
+    Object.assign(r, await slotsFor(biz, when, moving, r.text, r.id))
     if (picked && !r.slots.includes(picked)) r.picked = undefined
   }
   save()
@@ -682,6 +690,19 @@ async function answer(req: Req, option: string): Promise<string> {
     return reopen(`${name} hidden for 15 min`)
   }
 
+  // A time that isn't quite what they asked: ask first. The time is held for them, and the
+  // card is off the glasses until they answer (their "yes" brings it back as a one-tap
+  // booking), or for 2 hours.
+  if (option.startsWith('ask:')) {
+    const start = Number(option.slice(4))
+    if (!offered(req, start, Date.now())) return reopen("That time isn't offered")
+    const moving = req.intent === 'move' && appt ? appt : undefined
+    if (await clashes(biz, start, start + biz.slotMin * MIN, moving?.id, req.id)) return reopen('Slot just got taken. Pick another')
+    await send(biz, req.chatId, req.via, say({ k: 'offer', start }, Date.now(), req.lang))
+    Object.assign(req, { offer: { start, at: Date.now(), move: !!moving }, snooze: Date.now() + 120 * MIN, queued: Date.now() })
+    return reopen(`Asked ${name} about ${label(start, Date.now())}`)
+  }
+
   if (option.startsWith('say:')) {
     await send(biz, req.chatId, req.via, option.slice(4).trim())
     return finish(`Sent to ${name}`)
@@ -731,7 +752,7 @@ async function answer(req: Req, option: string): Promise<string> {
   const moving = req.intent === 'move' && appt ? appt : undefined
   const overlaps = (busy: Interval[]) => busy.some(b => b.start < end && b.end > start)
   // Booked's own calendar is checked again after the Google lookup, so a booking made meanwhile counts.
-  if (overlaps(await busyTimes(biz, start, end, moving?.id)) || overlaps(booked(ownerId).filter(a => a !== moving))) {
+  if (overlaps(await busyTimes(biz, start, end, moving?.id, req.id)) || overlaps(booked(ownerId).filter(a => a !== moving))) {
     Object.assign(req, await slotsFor(biz, req.when ?? { days: [new Date(start).setHours(0, 0, 0, 0)] }, moving, req.text), { proposal: undefined })
     return reopen('Slot just got taken. Pick another')
   }
@@ -803,8 +824,8 @@ async function late(ownerId: number, minutes: number, appts: Appt[]): Promise<st
 // Like act(), every one that reaches a customer is held UNDO_MS, and messages them
 // before the calendar changes.
 
-const clashes = async (biz: Biz, start: number, end: number, skip?: string) =>
-  (await busyTimes(biz, start, end, skip)).some(b => b.start < end && b.end > start)
+const clashes = async (biz: Biz, start: number, end: number, skip?: string, skipReq?: string) =>
+  (await busyTimes(biz, start, end, skip, skipReq)).some(b => b.start < end && b.end > start)
 
 function drop(biz: Biz, a: Appt) {
   a.status = 'cancelled'
