@@ -180,7 +180,9 @@ function homeText(s: State): string {
     ? 'Tap to undo'
     : s.pending
       ? 'Sending…'
-      : owed
+      : auto && n // the result shows, then the next card opens by itself
+        ? 'Loading next...'
+        : owed
       ? `Owe ${owed.name} a reply by ${owed.due} · tap to answer`
       : n
         ? `${n} waiting · tap to answer · hold for menu`

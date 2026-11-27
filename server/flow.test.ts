@@ -28,11 +28,14 @@ describe('card', () => {
     assert.match(old.note!, /Too old for Booked to reply/)
   })
 
-  test('questions lead with prices & info (only when set); anything else with thanks', () => {
-    const labels = (text: string, info: boolean) => card({ intent: 'other', slots: [], text }, undefined, now, info).options.map(o => o.label).slice(0, 2)
-    assert.deepEqual(labels('how much is a beard trim?', true), ['Send prices & info', 'Say thanks'])
-    assert.deepEqual(labels('running 10 min late sorry', true), ['Say thanks', 'Send prices & info'])
-    assert.equal(labels('how much is a beard trim?', false)[0], 'Say thanks')
+  test('rows fit the message: a notice gets a thanks and no Busy; a question gets prices & info (when set) and Busy', () => {
+    const labels = (text: string, info: boolean) => card({ intent: 'other', slots: [], text }, undefined, now, info).options.map(o => o.label)
+    const tail = ['Remind me in 15 min', 'Clear (send nothing)']
+    assert.deepEqual(labels('running 10 min late sorry', true), ['Say "Thanks, see you soon!"', ...tail])
+    assert.deepEqual(labels('опаздываю на 10 минут', true), ['Say "Thanks, see you soon!"', ...tail])
+    assert.deepEqual(labels('how much is a beard trim?', true), ['Send prices & info', "Busy: say I'll reply soon", ...tail])
+    assert.deepEqual(labels('how much is a beard trim?', false), ["Busy: say I'll reply soon", ...tail])
+    assert.deepEqual(labels('can I bring my son too', true), ["Busy: say I'll reply soon", ...tail])
     // A long note is cut to one line, the promise first.
     const note = card({ intent: 'move', slots: [], promised: true, promisedBy: now + 40 * MIN, proposal: { start: now + 3 * 60 * MIN, yes: false } }, { start: now + 60 * MIN, end: now + 105 * MIN }, now).note!
     assert.ok(note.startsWith('Promised a reply by 10:40 AM · Has Today 11:00 AM') && note.length <= 56, note)
