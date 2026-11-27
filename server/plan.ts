@@ -132,14 +132,12 @@ export function card(r: CardReq, appt: Interval | undefined, now: number, info =
   const options: Option[] = []
   const notes: string[] = []
   if (r.intent === 'move' && appt) notes.push(`Has ${label(appt.start, now)}`)
-  // A time that fits what they asked is booked at once; any other is asked about first ("Does that work?").
+  // Only the exact time they named ("at 7", on the day they said) is booked at once.
+  // Anything picked for them from a range or a day ("after 4", "tomorrow") is a guess, so it is asked about first.
   const fits = (t: number) => {
     const w = r.when
-    if (!w) return true
-    if (w.days.length && !w.days.includes(midnight(t))) return false
-    const m = (t - midnight(t)) / MIN
-    if (w.atMin !== undefined) return Math.abs(m - w.atMin) <= 15
-    return (w.fromMin === undefined || m >= w.fromMin) && (w.toMin === undefined || m < w.toMin)
+    if (w?.atMin === undefined || (w.days.length && !w.days.includes(midnight(t)))) return false
+    return (t - midnight(t)) / MIN === w.atMin
   }
   const row = (t: number) =>
     fits(t) ? { id: `slot:${t}`, label: `${verb} ${label(t, now)}` } : { id: `ask:${t}`, label: `${verb === 'Book' ? 'Ask for' : 'Ask to move to'} ${label(t, now)}` }

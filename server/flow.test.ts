@@ -15,8 +15,8 @@ describe('card', () => {
 
   test('at most 5 rows: two answers, then always Busy, Remind me, Clear', () => {
     const slots = [1, 2, 3, 4].map(h => now + h * 60 * MIN)
-    const c = card({ intent: 'book', slots }, undefined, now)
-    assert.deepEqual(ids(c), [`slot:${slots[0]}`, `slot:${slots[1]}`, 'busy', 'later', 'skip'])
+    const c = card({ intent: 'book', slots, when: { days: [], atMin: 11 * 60 } }, undefined, now) // they asked for 11
+    assert.deepEqual(ids(c), [`slot:${slots[0]}`, `ask:${slots[1]}`, 'busy', 'later', 'skip'])
     assert.deepEqual(c.options.map(o => o.label).slice(2), ["Busy: say I'll reply soon", 'Remind me in 15 min', 'Clear (send nothing)'])
     assert.match(c.options[0].label, /^Book Today 11:00 AM$/)
     assert.deepEqual(ids(card({ intent: 'book', slots: [] }, undefined, now)), ['busy', 'later', 'skip'])
@@ -45,13 +45,14 @@ describe('card', () => {
     const day = new Date(now).setHours(0, 0, 0, 0)
     const at = (h: number, m = 0) => day + (h * 60 + m) * MIN
     const rows = (when: object, slots: number[]) => card({ intent: 'book', slots, when: { days: [day], ...when } }, undefined, now).options.slice(0, 2)
-    // "around 7": 7:15 is close enough, 7:30 is not.
-    assert.deepEqual(rows({ atMin: 19 * 60 }, [at(19, 15), at(19, 30)]), [
-      { id: `slot:${at(19, 15)}`, label: 'Book Today 7:15 PM' },
-      { id: `ask:${at(19, 30)}`, label: 'Ask for Today 7:30 PM' },
+    // "at 7": 7:00 is what they asked; 7:15 is already a guess.
+    assert.deepEqual(rows({ atMin: 19 * 60 }, [at(19), at(19, 15)]), [
+      { id: `slot:${at(19)}`, label: 'Book Today 7:00 PM' },
+      { id: `ask:${at(19, 15)}`, label: 'Ask for Today 7:15 PM' },
     ])
-    // "after 4": anything from 4 on fits.
-    assert.deepEqual(rows({ fromMin: 16 * 60 }, [at(16, 45), at(18)]).map(o => o.label), ['Book Today 4:45 PM', 'Book Today 6:00 PM'])
+    // "after 4" or just a day: any time picked for them is a guess, so it is asked about.
+    assert.deepEqual(rows({ fromMin: 16 * 60 }, [at(16, 45), at(18)]).map(o => o.label), ['Ask for Today 4:45 PM', 'Ask for Today 6:00 PM'])
+    assert.equal(rows({}, [at(16, 45)])[0].label, 'Ask for Today 4:45 PM')
     // Waiting for their answer: said on the card; their yes is one tap.
     assert.equal(card({ intent: 'book', slots: [at(19, 30)], offer: { start: at(19, 30) } }, undefined, now).note, 'Asked about Today 7:30 PM · no answer yet')
     assert.equal(card({ intent: 'book', slots: [at(19, 30)], proposal: { start: at(19, 30), yes: true } }, undefined, now).options[0].label, 'Book Today 7:30 PM (they said yes)')
@@ -168,7 +169,7 @@ describe('offered times stay free', () => {
       assert.ok((await (await s.api('/api/act', { method: 'POST', headers: auth, body: JSON.stringify({ id: 'a', option: `slot:${at(16, 45)}` }) })).json()).pending)
       await sleep(5800)
       const b = (await state()).requests.find((q: any) => q.id === 'b')
-      const times = b.options.filter((o: any) => o.id.startsWith('slot:')).map((o: any) => Number(o.id.slice(5)))
+      const times = b.options.filter((o: any) => /^(slot|ask):/.test(o.id)).map((o: any) => Number(o.id.split(':')[1]))
       assert.equal(times.length, 2)
       assert.ok(times.every((t: number) => t >= at(16) && (t + 45 * MIN <= at(16, 45) || t >= at(17, 30))), String(times.map((t: number) => new Date(t).toTimeString().slice(0, 5))))
       // Nobody left today: "running late" offers nobody, and the API tells nobody.

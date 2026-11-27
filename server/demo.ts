@@ -60,7 +60,7 @@ const wrote = (chatId: number, hoursAgo: number) => ({ ...req('', chatId, 'thank
 const data = {
   biz: { [ownerId]: { ownerId, name: "Vibran's Barbershop", connId: 'demo', hours, slotMin: 45, info: 'Haircut $30 · Skin fade $35 · Beard trim $15 · Kids $20. 12 Main St, next to the bakery.' } },
   reqs: [
-    req('Jordan', 201, 'any chance tomorrow after 4?', 9),
+    req('Jordan', 201, 'any chance tomorrow at 4:45?', 9), // a time he named: booked at once; the other time is asked about
     req('Maria', 102, 'running behind, can we move my appointment to later today?', 6, 'Move to later today?'), // the gist the AI would write
     req('Chris', 105, "so sorry, can't make it tomorrow, need to cancel", 4),
     req('Priya', 202, 'how much is a beard trim?', 2),

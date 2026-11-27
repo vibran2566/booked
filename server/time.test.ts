@@ -104,7 +104,7 @@ test('card: asked-time row or note, proposal answers, never more than 5 rows', (
   const slots = [at(26, 18, 15), at(26, 18), at(26, 17, 45)]
   const labels = (c: ReturnType<typeof card>) => c.options.map(o => o.label)
   const late = card({ intent: 'move', slots, asked: { start: at(25, 19), why: 'after hours' } }, appt, now)
-  assert.deepEqual(labels(late), ['Move to Today 7:00 PM (after hours)', 'Move to Tmrw 6:15 PM', "Busy: say I'll reply soon", 'Remind me in 15 min', 'Clear (send nothing)'])
+  assert.deepEqual(labels(late), ['Move to Today 7:00 PM (after hours)', 'Ask to move to Tmrw 6:15 PM', "Busy: say I'll reply soon", 'Remind me in 15 min', 'Clear (send nothing)'])
   assert.equal(late.options[0].id, `slot:${at(25, 19)}`)
   assert.equal(card({ intent: 'book', slots, asked: { start: at(26, 14), why: 'taken' } }, undefined, now).note, 'Tmrw 2:00 PM is taken')
   const yes = card({ intent: 'move', slots: [at(26, 13)], proposal: { start: at(26, 13), yes: true } }, appt, now)
