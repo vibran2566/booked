@@ -133,9 +133,10 @@ async function refresh() {
 }
 
 // ---------- Navigation ----------
-// Home: one or two quiet lines. A tap always opens the menu (or undoes, while the
-// countdown says "Tap to undo"). Double-tap always goes back to a fixed parent:
-//   home -> exit · menu -> home · card -> menu · days -> menu · day -> days
+// Home: one or two quiet lines. A tap opens the oldest request (the menu when none
+// wait; undo while the countdown says "Tap to undo"). A long press opens the menu.
+// Double-tap always goes back to a fixed parent:
+//   home -> exit · menu -> home · card -> home · days -> menu · day -> days
 //   appt -> day · move/late -> appt (late from the menu -> menu) · voice -> its card or home
 // Every card ends with Busy, Remind me in 15 min, Clear (server/plan.ts card()).
 
@@ -160,8 +161,8 @@ const undoable = (s: State) => !!s.pending && s.pending.sendAt > Date.now() + sk
 // The second line says what a tap does right now, and only when it matters.
 function homeText(s: State): string {
   const n = s.requests.length
-  const hint = undoable(s) ? 'Tap to undo' : n ? `${n} request${n > 1 ? 's' : ''} waiting · tap` : ''
-  return hint ? `${status(s)}\n${hint}` : status(s)
+  const hint = undoable(s) ? 'Tap to undo' : n ? `${n} waiting · tap to answer · hold for menu` : 'Tap or hold for menu'
+  return `${status(s)}\n${hint}`
 }
 
 async function renderHome() {
@@ -172,13 +173,11 @@ async function renderHome() {
   statusShown = content
 }
 
-// The menu: a tap on home, or a double-tap on a card. The first row (the oldest request) is pre-selected.
+// The menu: a long press on home, or a tap when no request waits.
 async function openMenu() {
   if (!state) return
-  const [first, ...more] = state.requests
   const late = state.late?.reach === 'ok' ? state.late : null // Booked can't text them: no row (Tell all names whom it skipped)
   rows = [
-    ...(first ? [{ id: 'requests', label: `Answer ${first.name}${more.length ? ` (+${more.length} more)` : ''}` }] : []),
     { id: 'schedule', label: 'Schedule' },
     ...(late ? [{ id: 'late', label: `Tell ${late.name} I'm running late` }] : []),
     ...(state.lateAll > 1 ? [{ id: 'lateAll', label: `Tell all ${state.lateAll} today I'm running late` }] : []),
@@ -335,16 +334,16 @@ async function onEvent(e: EvenHubEvent) {
   if (busy) return
   const { CLICK_EVENT, DOUBLE_CLICK_EVENT, SCROLL_TOP_EVENT, SCROLL_BOTTOM_EVENT, LONG_PRESS_EVENT } = OsEventTypeList
   if (types.some(t => t !== null && [CLICK_EVENT, DOUBLE_CLICK_EVENT, SCROLL_TOP_EVENT, SCROLL_BOTTOM_EVENT, LONG_PRESS_EVENT].includes(t))) auto = false // the owner took over
-  // voice: press and hold to talk, let go to finish: a reply on a card, a command on home or the menu.
-  if (state?.voice && types.includes(LONG_PRESS_EVENT)) {
-    if (screen === 'request' && open) return void (await startVoice(voiceUi, open, true))
-    if (screen === 'home' || screen === 'menu') return void (await startVoice(voiceUi, null, true))
+  // Long press: the menu on home; on a card, voice: press and hold to talk, let go to finish.
+  if (types.includes(LONG_PRESS_EVENT)) {
+    if (screen === 'home') return void (await openMenu())
+    if (state?.voice && screen === 'request' && open) return void (await startVoice(voiceUi, open, true))
   }
 
   if (types.includes(OsEventTypeList.DOUBLE_CLICK_EVENT)) {
     // Back to the fixed parent (see Navigation above); from home, exit.
     if (screen === 'home' || screen === 'pair') await bridge.shutDownPageContainer(1)
-    else if (screen === 'request' || screen === 'days') await openMenu()
+    else if (screen === 'days') await openMenu()
     else if (screen === 'menu') await renderHome()
     else if (screen === 'day') await openDays()
     else if (screen === 'appt') await openDay(day)
@@ -353,14 +352,15 @@ async function onEvent(e: EvenHubEvent) {
     else await renderHome()
     return
   }
-  // Home is a text view: a tap undoes the held action, else opens the menu.
+  // Home is a text view: a tap undoes the held action, else opens the oldest request, else the menu.
   if (screen === 'home' && types.includes(OsEventTypeList.CLICK_EVENT)) {
     busy = true
     try {
       if (state && undoable(state)) {
         flash((await api<{ toast: string }>('/api/undo', { id: state.pending!.id })).toast)
         await refresh()
-      } else return void (await openMenu())
+      } else if (state?.requests[0]) return void (await openRequest(state.requests[0]))
+      else return void (await openMenu())
     } catch (err) {
       flash(plain(err, 'undone'))
     } finally {
@@ -376,7 +376,6 @@ async function onEvent(e: EvenHubEvent) {
   busy = true
   try {
     if (screen === 'menu') {
-      if (opt.id === 'requests' && state?.requests[0]) return void (await openRequest(state.requests[0]))
       if (opt.id === 'schedule') return void (await openDays())
       if (opt.id === 'command') return void (await startVoice(voiceUi, null)) // voice
       appt = null // the late screen's double-tap goes back to the menu, not to an appointment
