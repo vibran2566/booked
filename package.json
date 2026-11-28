@@ -10,14 +10,15 @@
     "pack": "npm run build && evenhub pack app.json dist -o booked.ehpk --sdk-ver 0.0.16",
     "simulate": "evenhub-simulator http://localhost:5173",
     "server": "node --env-file=.env --experimental-strip-types --no-warnings server/main.ts",
-    "test": "node --experimental-strip-types --no-warnings --test server/time.test.ts server/schedule.test.ts server/tgauth.test.ts server/hardening.test.ts server/flow.test.ts server/telegram.test.ts server/voice.test.ts server/i18n.test.ts",
+    "test": "node --experimental-strip-types --no-warnings --test server/time.test.ts server/schedule.test.ts server/tgauth.test.ts server/hardening.test.ts server/flow.test.ts server/telegram.test.ts server/voice.test.ts server/i18n.test.ts server/ics.test.ts",
     "demo": "node --env-file-if-exists=.env --experimental-strip-types --no-warnings server/demo.ts",
     "stress": "node --env-file-if-exists=.env --experimental-strip-types --no-warnings eval/stress.ts",
     "pack:prod": "tsc --noEmit && node --env-file-if-exists=.env --experimental-strip-types --no-warnings scripts/pack.ts",
     "bot:profile": "node --env-file=.env --experimental-strip-types --no-warnings scripts/bot-profile.ts"
   },
   "dependencies": {
-    "@evenrealities/even_hub_sdk": "^0.0.16"
+    "@evenrealities/even_hub_sdk": "^0.0.16",
+    "node-ical": "0.27.3"
   },
   "devDependencies": {
     "@evenrealities/evenhub-cli": "^0.2.0",

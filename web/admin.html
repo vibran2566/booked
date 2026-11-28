@@ -182,6 +182,19 @@ select { padding-right: 32px; background-image: linear-gradient(45deg, transpare
 .span { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 8px; align-items: center; }
 .span > span { color: var(--muted); font-size: 13.5px; }
 .span input { padding-inline: 10px; }
+/* Calendars: one row per kind, the iCal links listed under their row. */
+.calrow { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 14px 0; border-top: 1px solid var(--line); }
+.calrow:first-child { border-top: 0; padding-top: 0; }
+.calrow > div:first-child { flex: 1 1 240px; }
+.calrow b { display: block; font-weight: 600; }
+.icslist { display: grid; gap: 8px; width: 100%; }
+.icsitem { display: flex; align-items: center; gap: 8px; }
+.icsitem span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); font-size: 14px; }
+.icsadd { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; width: 100%; }
+.calhelp { width: 100%; color: var(--muted); font-size: 13.5px; }
+.calhelp summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; color: var(--soft); }
+.calhelp ul { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 6px; }
+.calhelp b { display: inline; }
 .hours { display: grid; gap: 12px; }
 .perday { display: grid; gap: 8px; }
 .hours > .span, .perday { max-width: 520px; }
@@ -380,6 +393,18 @@ html.tg .rail { top: var(--tg-top); height: calc(100vh - var(--tg-top)); }
         </form>
       </section>
 
+      <!-- Right after the setup is saved: calendars Booked should keep clear of (optional). -->
+      <section id="calendars" hidden>
+        <p class="banner"><b>Saved. Your glasses are ready.</b> One more thing, optional: link the calendar you already use, so Booked never offers a time you're busy.</p>
+        <div class="panels" style="margin-top:16px">
+          <div class="panel wide">
+            <div class="step"><span class="n">4</span><div><h3>Link your calendar</h3><p class="hint">You can do this later in Hours &amp; prices.</p></div></div>
+            <div id="calsetup"></div>
+          </div>
+          <div class="panel wide"><button type="button" class="btn primary full" id="caldone">Done</button></div>
+        </div>
+      </section>
+
       <section id="schedule" hidden>
         <div class="tabs" id="days" role="tablist" aria-label="Days"></div>
         <div class="toolbar">
@@ -404,6 +429,7 @@ html.tg .rail { top: var(--tg-top); height: calc(100vh - var(--tg-top)); }
       </section>
 
       <section id="settings" hidden>
+        <div class="panels" style="margin-bottom:16px"><div class="panel wide"><h3>Calendars</h3><div id="calsettings"></div></div></div>
         <form id="form">
           <div class="panels">
             <div class="panel wide"><h3>Opening hours</h3><div class="hours"></div></div>
@@ -439,7 +465,8 @@ let SID = sessionStorage.getItem('booked_sid') || '' // Mini App session (cookie
 const WEEK = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const ORDER = [1, 2, 3, 4, 5, 6, 0] // days listed Monday first
 const LENGTHS = [15, 30, 45, 60, 90]
-const TITLES = { schedule: 'Schedule', requests: 'Requests', settings: 'Hours & prices' }
+const TITLES = { schedule: 'Schedule', requests: 'Requests', settings: 'Hours & prices', calendars: 'Calendars' }
+let calStep = false // the setup was just saved: show the calendar step once
 let S = null // state from the server
 let day = 0 // index into S.days
 let tab = 'schedule'
@@ -498,7 +525,8 @@ async function load() {
   for (const n of document.querySelectorAll('.nav-item[data-tab], .bottomnav button')) n.disabled = !!S.setupNeeded
   $('#tabbar').hidden = !!S.setupNeeded // nothing to switch to until the setup is saved
   if (S.setupNeeded) return renderSetup(), showTab('setup')
-  if (tab === 'setup') tab = 'schedule'
+  if (tab === 'setup') tab = calStep ? 'calendars' : 'schedule'
+  renderCalendars($('#calsetup'))
   renderDays()
   renderDay()
   renderReqs()
@@ -508,7 +536,7 @@ async function load() {
 
 function showTab(t) {
   tab = t
-  for (const id of ['setup', 'schedule', 'requests', 'settings']) $('#' + id).hidden = id !== t
+  for (const id of ['setup', 'calendars', 'schedule', 'requests', 'settings']) $('#' + id).hidden = id !== t
   for (const n of document.querySelectorAll('[data-tab]')) {
     n.setAttribute(n.closest('.bottomnav') ? 'aria-selected' : 'aria-current', n.dataset.tab === t ? (n.closest('.bottomnav') ? 'true' : 'page') : 'false')
   }
@@ -524,7 +552,7 @@ $('#refresh').onclick = () => load().then(() => toast('Up to date')).catch(e => 
 // ---------- Hours and length: shared by the setup and Settings ----------
 
 // One time span for every open day, or a span per day when "different hours" is on.
-function hoursEditor(root, week) {
+function hoursEditor(root, week, brk = null) {
   const open = ORDER.filter(d => week[d])
   const first = week[open[0] ?? 1] ?? { open: 540, close: 1140 }
   const differ = open.some(d => week[d].open !== first.open || week[d].close !== first.close)
@@ -532,7 +560,9 @@ function hoursEditor(root, week) {
     <div class="chips seg" data-days aria-label="Open days">${ORDER.map(d => `<button type="button" data-d="${d}" aria-pressed="${!!week[d]}">${WEEK[d]}</button>`).join('')}</div>
     <div class="span" data-same><input type="time" step="300" value="${toInput(first.open)}" aria-label="Opens"><span>to</span><input type="time" step="300" value="${toInput(first.close)}" aria-label="Closes"></div>
     <div class="perday" data-perday></div>
-    <label class="check"><input type="checkbox" data-differ ${differ ? 'checked' : ''}> Different hours on some days</label>`
+    <label class="check"><input type="checkbox" data-differ ${differ ? 'checked' : ''}> Different hours on some days</label>
+    <label class="check"><input type="checkbox" data-brk ${brk ? 'checked' : ''}> A break every day (lunch)</label>
+    <div class="span" data-brkspan ${brk ? '' : 'hidden'}><input type="time" step="300" value="${toInput(brk ? brk.start : 720)}" aria-label="Break starts"><span>to</span><input type="time" step="300" value="${toInput(brk ? brk.end : 780)}" aria-label="Break ends"></div>`
   const perday = root.querySelector('[data-perday]')
   const drawPerDay = () => {
     const keep = readHours(root)
@@ -555,6 +585,7 @@ function hoursEditor(root, week) {
     changed()
   })
   root.querySelector('[data-differ]').addEventListener('change', () => (drawPerDay(), show()))
+  root.querySelector('[data-brk]').addEventListener('change', e => (root.querySelector('[data-brkspan]').hidden = !e.target.checked))
   drawPerDay()
   show()
 }
@@ -589,13 +620,20 @@ function lengthEditor(root, value) {
     changed()
   })
 }
+// The daily break in minutes, or null.
+function readBreak(root) {
+  if (!root.querySelector('[data-brk]')?.checked) return null
+  const [a, b] = root.querySelectorAll('[data-brkspan] input')
+  return { start: fromInput(a.value), end: fromInput(b.value) }
+}
 const readLength = root => Number(root.querySelector('input[name=len]').value)
 
 async function saveSettings(form, btn) {
   btn.disabled = true
   try {
-    const r = await api('/api/admin/settings', { name: form.bizname.value, slotMin: readLength(form.querySelector('.length')), info: form.info.value, week: readHours(form.querySelector('.hours')) })
+    const r = await api('/api/admin/settings', { name: form.bizname.value, slotMin: readLength(form.querySelector('.length')), info: form.info.value, week: readHours(form.querySelector('.hours')), brk: readBreak(form.querySelector('.hours')) })
     const wasSetup = S.setupNeeded
+    if (wasSetup) calStep = true // next: link a calendar
     dirty = false
     $('#savebar').hidden = true
     tgUi?.haptic('success')
@@ -614,7 +652,7 @@ async function saveSettings(form, btn) {
 function renderSetup() {
   const f = $('#setupform')
   f.bizname.value = S.name
-  hoursEditor(f.querySelector('.hours'), S.week)
+  hoursEditor(f.querySelector('.hours'), S.week, S.brk)
   lengthEditor(f.querySelector('.length'), S.slotMin)
   f.info.value = S.info
 }
@@ -622,7 +660,7 @@ $('#presets').addEventListener('click', e => {
   const b = e.target.closest('button')
   if (!b) return
   const days = b.dataset.days.split(',').map(Number)
-  hoursEditor($('#setupform .hours'), Array.from({ length: 7 }, (_, d) => (days.includes(d) ? { open: Number(b.dataset.open), close: Number(b.dataset.close) } : null)))
+  hoursEditor($('#setupform .hours'), Array.from({ length: 7 }, (_, d) => (days.includes(d) ? { open: Number(b.dataset.open), close: Number(b.dataset.close) } : null)), readBreak($('#setupform .hours')))
   $('#presets').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b))
 })
 $('#setupform').addEventListener('submit', e => {
@@ -668,7 +706,7 @@ function renderDay() {
       }).join('')
     : `<p class="empty">${h ? 'Nothing booked yet.' : 'Closed. Nothing booked.'}</p>`
   const n = people(day).length
-  $('#dayfoot').innerHTML = `<span><b>${n}</b> booking${n === 1 ? '' : 's'}</span><span>${h ? `Open <b>${mm(h.open)} – ${mm(h.close)}</b>` : 'Closed'}</span><span>Appointments <b>${S.slotMin} min</b></span>`
+  $('#dayfoot').innerHTML = `<span><b>${n}</b> booking${n === 1 ? '' : 's'}</span><span>${h ? `Open <b>${mm(h.open)} – ${mm(h.close)}</b>` : 'Closed'}</span><span>Appointments <b>${S.slotMin} min</b></span>${h && S.brk ? `<span>Break <b>${mm(S.brk.start)} – ${mm(S.brk.end)}</b></span>` : ''}`
   document.querySelector(`#days button[data-i="${day}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
 
@@ -958,9 +996,61 @@ function renderSettings() {
   const f = $('#form')
   f.bizname.value = S.name
   f.info.value = S.info
-  hoursEditor(f.querySelector('.hours'), S.week)
+  hoursEditor(f.querySelector('.hours'), S.week, S.brk)
   lengthEditor(f.querySelector('.length'), S.slotMin)
+  renderCalendars($('#calsettings'))
 }
+
+// ---------- Calendars ----------
+// Google: two-way, through Google's sign-in. Anything else (Apple iCloud, Outlook, booking apps):
+// its private iCal link, read only. Both keep Booked from offering times the owner is busy.
+const host = u => { try { return new URL(u).hostname } catch { return u } }
+function renderCalendars(root) {
+  root.innerHTML = `
+    <div class="calrow"><div><b>Google Calendar</b><p class="hint">Two-way: Booked skips times you're busy and adds each booking to it.</p></div>
+      ${S.google ? '<span class="pill pill-good">Connected</span><button type="button" class="btn" data-g-off>Disconnect</button>'
+        : S.googleReady ? '<button type="button" class="btn primary" data-g-on>Connect</button>' : '<span class="hint">Not available on this server</span>'}</div>
+    <div class="calrow"><div><b>Apple, Outlook or another calendar</b><p class="hint">Paste its private iCal link. Booked skips the busy times in it; it never changes that calendar.</p></div>
+      ${S.ics.length ? `<div class="icslist">${S.ics.map(u => `<div class="icsitem"><span>${esc(host(u))}</span><button type="button" class="btn" data-ics-rm="${esc(u)}">Remove</button></div>`).join('')}</div>` : ''}
+      <div class="icsadd"><input type="url" inputmode="url" autocomplete="off" placeholder="webcal://… or https://….ics" aria-label="Calendar link" data-ics-url><button type="button" class="btn" data-ics-add>Add</button></div>
+      <details class="calhelp"><summary>Where do I find the link?</summary><ul>
+        <li><b>Apple (iCloud):</b> in the Calendar app, tap ⓘ next to the calendar, turn on Public Calendar, then Share Link.</li>
+        <li><b>Outlook:</b> on outlook.com, Settings → Calendar → Shared calendars → Publish a calendar, then copy the ICS link.</li>
+        <li><b>Booking apps</b> (Square, Booksy, Fresha, Calendly…): look for "calendar sync" or "export to iCal".</li>
+      </ul></details></div>`
+}
+for (const id of ['#calsetup', '#calsettings']) $(id).addEventListener('click', async e => {
+  const b = e.target.closest('button')
+  if (!b) return
+  b.disabled = true
+  try {
+    if (b.matches('[data-g-on]')) {
+      const { url } = await api('/api/admin/google', {})
+      if (TG) TG.openLink(url)
+      else open(url, '_blank', 'noopener')
+      toast('Finish in Google, then come back here', 5000)
+    } else if (b.matches('[data-g-off]')) toast((await api('/api/admin/google/off', {})).toast)
+    else if (b.matches('[data-ics-add]')) {
+      const input = b.parentElement.querySelector('[data-ics-url]')
+      if (!input.value.trim()) return input.focus()
+      toast('Checking the calendar…', 10000)
+      toast((await api('/api/admin/ics', { url: input.value })).toast, 4000)
+    } else if (b.matches('[data-ics-rm]')) toast((await api('/api/admin/ics/remove', { url: b.dataset.icsRm })).toast)
+    else return
+    await load()
+  } catch (err) {
+    toast(err.message, 5000)
+  } finally {
+    b.disabled = false
+  }
+})
+$('#caldone').onclick = () => {
+  calStep = false
+  showTab('schedule')
+  scrollTo(0, 0)
+}
+// Back from Google's sign-in: show the new state.
+document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && S && !S.google && S.googleReady && load().catch(() => {}))
 // Any edit shows the save bar; switching tabs or a background reload keeps the edits.
 function changed() {
   if (S?.setupNeeded) return

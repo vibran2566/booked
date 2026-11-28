@@ -9,6 +9,7 @@ export type Biz = {
   rights?: { can_reply?: boolean; can_read_messages?: boolean } // Telegram's BusinessBotRights; absent on connections made before Booked read them
   connOff?: boolean // the owner removed Booked from Telegram Business (or Premium ended)
   google?: { refresh: string; calendarId: string }
+  ics?: string[] // calendars shared as iCal links (Apple, Outlook, booking apps): read only
   hours: Hours
   slotMin: number
   info?: string // "Prices & info": the owner's own text, sent word for word to questions

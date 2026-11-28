@@ -50,7 +50,7 @@ You need a Telegram account with Telegram Premium (Telegram Business requires it
    No Premium? Customers can book through the bot itself: the checklist has a link (`t.me/<bot>?start=b<your id>`) to share.
 6. **Pair the glasses.** Install the app (next section) and open it. The glasses show a 6-digit code; send it to the bot. It answers "Glasses linked ✓".
 7. **Set your hours.** Send `/admin` to the bot, or tap the "Booked" button next to the message box. The dashboard sets opening hours per day, appointment length, blocked time and the "Prices & info" text that answers questions, shows the next 14 days, and answers waiting requests with the same options as the glasses.
-8. **Google Calendar (optional).** In Google Cloud Console, enable the Calendar API, create an OAuth client of type "Web application" with the redirect URI `PUBLIC_URL/oauth/callback`, save it as `google-client.json` next to `package.json`, and restart. The checklist then has a link to connect your calendar: Booked avoids your Google busy times and adds its bookings there.
+8. **Google Calendar (optional).** In Google Cloud Console, enable the Calendar API, create an OAuth client of type "Web application" with the redirect URI `PUBLIC_URL/oauth/callback`, save it as `google-client.json` next to `package.json`, and restart. The dashboard's setup (and Hours & prices) then offers "Connect Google Calendar": Booked avoids your Google busy times and adds its bookings there. Any other calendar (Apple iCloud, Outlook, booking apps) links by its private iCal URL: Booked reads its busy times and never writes to it. A daily break (lunch) is set once with the opening hours.
 
 ### Install the glasses app
 
@@ -127,4 +127,4 @@ Booked stores customer first names, their messages, appointments and the owner's
 
 Before the hackathon the repository held only the unmodified official Even Hub `evenhub-templates/minimal` starter (Vite, TypeScript, SDK, CLI, simulator, one "Hello from G2!" text container), plus the app.json version floors set to SDK 0.0.16, the name changed to "Booked", and `google-client.json` added to `.gitignore` (commits `d3fae08`, `e232bea`, `1a7db8a`, `51b194c`, 21–22 Nov). Everything from `d12d9c1` (23 Nov) on was built during the hackathon.
 
-Used as is: the Even Hub SDK, CLI and simulator; Vite; TypeScript; Node.js; the Telegram Bot API (Business mode, Mini Apps); the OpenAI API; the Google Calendar API. The server has no npm dependencies of its own.
+Used as is: the Even Hub SDK, CLI and simulator; Vite; TypeScript; Node.js; the Telegram Bot API (Business mode, Mini Apps); the OpenAI API; the Google Calendar API. The server's one npm dependency is `node-ical`, which reads iCal calendar links (recurring events included).

@@ -9,6 +9,7 @@ import { voiceReady, transcribe, punctuate, wav, silent, words, command, MAX_DIC
 import { say } from './i18n.ts'
 import { planRequest, card, cardText, cardName, timeRow } from './plan.ts'
 import { authUrl, finishAuth, googleReady, googleBusy, googleInsert, googleMove, googleDelete } from './google.ts'
+import { icsBusy } from './ics.ts'
 import { admin, base, loginLink, readBody } from './admin.ts'
 import { limiter, newCode, offered } from './limits.ts'
 
@@ -82,7 +83,8 @@ async function busyTimes(biz: Biz, from: number, to: number, skipAppt?: string, 
       console.warn('Google busy lookup failed, using Booked calendar only:', (e as Error).message)
     }
   }
-  return [...mine, ...proposalBusy(mine, Date.now(), skip), ...offerBusy(biz, skipReq), ...google]
+  const linked = biz.ics?.length ? await icsBusy(biz.ics, from, to) : [] // calendar links (Apple, Outlook...)
+  return [...mine, ...proposalBusy(mine, Date.now(), skip), ...offerBusy(biz, skipReq), ...google, ...linked]
 }
 
 async function slotsFor(biz: Biz, when: When, moving?: Appt, text = '', skipReq?: string): Promise<{ slots: number[]; asked?: Asked }> {

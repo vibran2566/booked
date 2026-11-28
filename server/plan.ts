@@ -104,7 +104,7 @@ export async function planRequest(o: {
 }
 
 export type Option = { id: string; label: string }
-const NOTE: Partial<Record<Asked['why'], string>> = { taken: 'is taken', past: 'has passed', 'too soon': 'is too soon', closed: 'is outside hours' }
+const NOTE: Partial<Record<Asked['why'], string>> = { taken: 'is taken', break: 'is in your break', past: 'has passed', 'too soon': 'is too soon', closed: 'is outside hours' }
 type CardReq = { intent: Intent; slots: number[]; when?: When; already?: boolean; asked?: Asked; proposal?: Proposal; promised?: boolean; promisedBy?: number; picked?: number; old?: boolean; text?: string; offer?: { start: number } }
 // A message that only lets the owner know ("running 10 min late", "on my way"), in the reply languages: it needs
 // no answer, so its card offers a thanks and no "Busy". Only for messages that aren't a booking, move or cancel.

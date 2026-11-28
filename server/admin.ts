@@ -7,7 +7,8 @@ import { networkInterfaces } from 'node:os'
 import { db, save, id, langOf, type Biz, type Appt } from './store.ts'
 import { candidates, label, midnight, nextDays, type Interval } from './time.ts'
 import type { Reach } from './schedule.ts'
-import { googleInsert, googleMove, googleDelete } from './google.ts'
+import { authUrl, googleReady, googleInsert, googleMove, googleDelete } from './google.ts'
+import { icsUrl, icsCheck } from './ics.ts'
 import { miniAppUser } from './tgauth.ts'
 import { say } from './i18n.ts'
 
@@ -192,7 +193,48 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, url: U
       notice: deps.notices.get(ownerId),
       setupNeeded: !!biz.setupNeeded,
       glasses: Object.values(db.devices).includes(ownerId), // a pair of glasses is linked
+      brk: biz.hours.break ?? null, // the daily break
+      google: !!biz.google,
+      googleReady, // this server can connect Google Calendar
+      ics: biz.ics ?? [],
     })
+  }
+
+  // Calendars. Google: two-way (busy times in, bookings out), through Google's sign-in page.
+  if (path === '/api/admin/google' && post) {
+    if (!googleReady) throw fail(400, 'Google Calendar is not set up on this server')
+    return json(res, 200, { url: authUrl(ownerId) })
+  }
+  if (path === '/api/admin/google/off' && post) {
+    delete biz.google
+    save()
+    return json(res, 200, { toast: 'Google Calendar disconnected' })
+  }
+  // An iCal link (Apple, Outlook, booking apps): read only. Checked before it's kept.
+  if (path === '/api/admin/ics' && post) {
+    let link: string
+    try {
+      link = icsUrl(b.url)
+    } catch (e) {
+      throw fail(400, (e as Error).message)
+    }
+    if ((biz.ics ?? []).includes(link)) throw fail(400, 'That calendar is already linked')
+    if ((biz.ics ?? []).length >= 5) throw fail(400, 'Up to 5 calendar links')
+    let n: number
+    try {
+      n = await icsCheck(link)
+    } catch (e) {
+      throw fail(400, (e as Error).message)
+    }
+    biz.ics = [...(biz.ics ?? []), link]
+    save()
+    return json(res, 200, { toast: `Calendar linked: ${n} busy time${n === 1 ? '' : 's'} in the next 2 weeks` })
+  }
+  if (path === '/api/admin/ics/remove' && post) {
+    biz.ics = (biz.ics ?? []).filter(u => u !== b.url)
+    if (!biz.ics.length) delete biz.ics
+    save()
+    return json(res, 200, { toast: 'Calendar link removed' })
   }
 
   if (path === '/api/admin/act' && post) return json(res, 200, await deps.choose(ownerId, String(b.id), String(b.option)))
@@ -213,6 +255,9 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, url: U
       return { open, close }
     }) as ({ open: number; close: number } | null)[]
     const open = hours.flatMap((h, d) => (h ? [{ d, ...h }] : []))
+    // A daily break, the same on every open day.
+    const brk = b.brk ? { start: int(b.brk.start, 0, 24 * 60, 'break start'), end: int(b.brk.end, 0, 24 * 60, 'break end') } : undefined
+    if (brk && brk.end < brk.start + 5) throw fail(400, 'The break must end after it starts')
     const info = typeof b.info === 'string' ? b.info.trim() : ''
     if (info.length > 600) throw fail(400, 'Keep prices & info under 600 characters')
     biz.info = info || undefined
@@ -225,6 +270,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, url: U
       close: open.length ? Math.max(...open.map(h => h.close)) : biz.hours.close,
       days: open.map(h => h.d),
       byDay: Object.fromEntries(open.map(h => [h.d, { open: h.open, close: h.close }])),
+      ...(brk ? { break: brk } : {}),
     }
     save()
     return json(res, 200, { toast: 'Saved' })

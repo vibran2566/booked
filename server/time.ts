@@ -4,13 +4,21 @@
 export type Interval = { start: number; end: number }
 // Minutes from midnight; days 0=Sun..6=Sat are the open days. byDay overrides
 // open/close for a weekday, so each day can keep its own hours.
-export type Hours = { open: number; close: number; days: number[]; byDay?: { [day: number]: { open: number; close: number } } }
+// break: a daily break on every open day (lunch), no slot overlaps it.
+export type Hours = { open: number; close: number; days: number[]; byDay?: { [day: number]: { open: number; close: number } }; break?: { start: number; end: number } }
 // Which days the customer means, an optional daily window and an optional exact
 // time ("at 2:30"), all in minutes from midnight.
 export type When = { days: number[]; fromMin?: number; toMin?: number; atMin?: number }
 
 const DAY = 24 * 60 * 60 * 1000
 const MIN = 60 * 1000
+
+// Whether [start, end) overlaps that day's break.
+export const inBreak = (h: Hours, start: number, end: number) => {
+  if (!h.break) return false
+  const day = midnight(start)
+  return start < day + h.break.end * MIN && end > day + h.break.start * MIN
+}
 
 export function midnight(t: number): number {
   const d = new Date(t)
@@ -55,7 +63,7 @@ export function candidates(o: SlotQuery): number[] {
       d.setHours(0, m, 0, 0)
       const start = d.getTime()
       const end = start + o.slotMin * MIN
-      if (start >= earliest && !o.busy.some(b => b.start < end && b.end > start)) out.push(start)
+      if (start >= earliest && !inBreak(o.hours, start, end) && !o.busy.some(b => b.start < end && b.end > start)) out.push(start)
     }
   }
   return out
@@ -98,7 +106,7 @@ export function freeSlots(o: SlotQuery, fellBack = false): number[] {
   return out
 }
 
-export type Asked = { start: number; why: 'taken' | 'past' | 'too soon' | 'closed' | 'after hours' | 'before open' | 'day off' }
+export type Asked = { start: number; why: 'taken' | 'break' | 'past' | 'too soon' | 'closed' | 'after hours' | 'before open' | 'day off' }
 
 // The exact time a customer asked for ("at 7") when it can't be offered as a normal
 // slot, so the card can say why. Up to 3 h outside opening hours (or on a day off)
@@ -115,6 +123,7 @@ export function askedTime(o: Omit<SlotQuery, 'limit' | 'after'>): Asked | undefi
   const end = start + o.slotMin * MIN
   if (start < lead) return { start, why: start < o.now ? 'past' : 'too soon' }
   if (o.busy.some(b => b.start < end && b.end > start)) return { start, why: 'taken' }
+  if (inBreak(o.hours, start, end)) return { start, why: 'break' }
   const open = inHours(midnight(start))
   if (start >= open[0] && start <= open[open.length - 1]) return // a normal free slot
   if (!open.length) return { start, why: 'day off' }
