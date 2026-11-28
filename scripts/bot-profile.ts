@@ -16,11 +16,11 @@ async function tg(method: string, params: object = {}): Promise<any> {
 }
 
 // Shown on the bot's empty chat, to owners and to customers who open a booking link.
-const description = `Booked answers appointment requests for small businesses: barbers, trainers, tutors.
+const description = `Booked answers appointment requests for barbers, trainers, tutors and other small businesses.
 
-Customers: just write the way you normally would, e.g. "can I come Friday after 5?". The owner sees your message on their glasses and confirms a time with one tap.
+Customers: write the way you normally would, like "can I come Friday after 5?". The owner sees it on their Even G2 glasses and confirms a time with one tap.
 
-Business owners: send /start setup to connect your Telegram Business account and your Even G2 glasses.`
+Business owners: open Booked on your G2 glasses and send me the 6-digit code it shows. I'll walk you through the rest.`
 
 await tg('setMyName', { name: 'Booked' })
 await tg('setMyDescription', { description })
