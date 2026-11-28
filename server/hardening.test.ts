@@ -202,6 +202,15 @@ describe('server', () => {
     assert.ok(d.biz[78]) // other owners untouched
   })
 
+  test('delete keeps a live Telegram Business connection: Telegram never announces it again', async () => {
+    const s = await start({ ...empty(), biz: { 5: { ...owner, connId: 'c1', rights: { can_reply: true } } }, reqs: [{ id: 'r', ownerId: 5, chatId: 900, via: 'business', name: 'C', text: 'hi', at: Date.now(), intent: 'other', slots: [], status: 'new' }] })
+    const db = () => JSON.parse(readFileSync(s.store, 'utf8'))
+    tg.message(5, '/delete yes')
+    await waitFor(() => db().reqs.length === 0)
+    const b = db().biz[5]
+    assert.deepEqual([b.connId, b.rights, b.setupNeeded, b.info], ['c1', { can_reply: true }, true, undefined])
+  })
+
   test('glasses: one action per card, only offered times, bad bodies are 400/413', async () => {
     const now = Date.now()
     const slot = Math.ceil((now + 3 * 60 * MIN) / (15 * MIN)) * 15 * MIN

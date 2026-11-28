@@ -306,7 +306,10 @@ const pairTries = limiter(5, 10 * MIN) // per Telegram user: guessing a code tak
 function forget(ownerId: number) {
   for (const p of pending.values()) if (p.ownerId === ownerId) undo(ownerId, p.id)
   notices.delete(ownerId)
+  const old = db.biz[ownerId]
   delete db.biz[ownerId]
+  // Still added under Telegram Business → Chatbots: Telegram won't say so again, so start over still connected.
+  if (old?.connId) Object.assign(bizFor(ownerId, old.name), { connId: old.connId, rights: old.rights })
   db.reqs = db.reqs.filter(r => r.ownerId !== ownerId)
   db.appts = db.appts.filter(a => a.ownerId !== ownerId)
   const drop = <T,>(rec: Record<string, T>, owns: (v: T) => boolean) => {
