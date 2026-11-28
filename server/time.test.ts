@@ -24,6 +24,15 @@ test('parseWhen: tomorrow morning, at 3pm, default week', () => {
   assert.equal(parseWhen('saturday', now).days[0], at(28, 0))
 })
 
+test('odd minutes: named times round to 5, offered times stay on the grid', () => {
+  const w = parseWhen('Yo can I get a cut at 12:44 on Friday', now)
+  assert.equal(w.atMin, 12 * 60 + 45)
+  assert.deepEqual(freeSlots({ when: w, busy: [], hours, slotMin: 45, now, limit: 3 }), [at(27, 12, 45), at(27, 12, 30), at(27, 13)])
+  const odd = parseWhen('at 12:50 friday?', now)
+  assert.equal(odd.atMin, 12 * 60 + 50)
+  assert.deepEqual(freeSlots({ when: odd, busy: [], hours, slotMin: 45, now, limit: 3 }), [at(27, 12, 50), at(27, 12, 45), at(27, 13)])
+})
+
 test('freeSlots skips busy time and respects hours', () => {
   const slots = freeSlots({
     when: { days: [at(26, 0)], fromMin: 17 * 60 },

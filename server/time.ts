@@ -59,7 +59,14 @@ export function candidates(o: SlotQuery): number[] {
     if (!o.hours.days.includes(weekday)) continue
     const h = o.hours.byDay?.[weekday] ?? o.hours
     const toMin = Math.min(h.close, o.when.toMin ?? 24 * 60) - o.slotMin
-    for (let m = Math.max(h.open, o.when.fromMin ?? 0); m <= toMin; m += 15) {
+    const from = Math.max(h.open, o.when.fromMin ?? 0)
+    // The grid runs from opening, whatever minute the customer's window starts at ("at 12:44" → 12:30, 12:45);
+    // the exact time they named stays bookable off the grid ("at 12:50").
+    const mins: number[] = []
+    for (let m = h.open + Math.ceil((from - h.open) / 15) * 15; m <= toMin; m += 15) mins.push(m)
+    const named = o.when.atMin
+    if (named !== undefined && named >= from && named <= toMin && !mins.includes(named)) mins.push(named), mins.sort((a, b) => a - b)
+    for (const m of mins) {
       const d = new Date(day)
       d.setHours(0, m, 0, 0)
       const start = d.getTime()
@@ -133,6 +140,9 @@ export function askedTime(o: Omit<SlotQuery, 'limit' | 'after'>): Asked | undefi
   return { start, why: start < open[0] ? 'before open' : 'after hours' }
 }
 
+// Times customers name go to the nearest 5 minutes: "12:44" means 12:45.
+export const round5 = (min: number) => Math.round(min / 5) * 5
+
 const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
 
 // Hour without am/pm: 1-7 means afternoon, 8-11 morning, 12 noon.
@@ -167,7 +177,7 @@ export function parseWhen(text: string, now: number): When {
   let atMin: number | undefined
   // "2:30", "2;30" and "2.30" are all half past two.
   const time = (pre: string) => t.match(new RegExp(`\\b${pre}\\s*(\\d{1,2})(?:[:;.](\\d{2}))?\\s*(am|pm|a\\.m\\.|p\\.m\\.)?`))
-  const mins = (m: RegExpMatchArray) => hourOf(Number(m[1]), m[3]) * 60 + Number(m[2] ?? 0)
+  const mins = (m: RegExpMatchArray) => round5(hourOf(Number(m[1]), m[3]) * 60 + Number(m[2] ?? 0))
 
   const after = time('after')
   const before = time('before')
