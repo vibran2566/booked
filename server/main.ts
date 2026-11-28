@@ -1082,8 +1082,9 @@ const server = http.createServer(async (req, res) => {
       if (audio.length < 8000) return json(res, 400, { error: 'No audio' }) // under 0.25 s
       const raw = audio.subarray(0, 4).toString() !== 'RIFF'
       // Silence makes the transcriber invent text: say nothing was caught instead.
-      if (raw && silent(audio)) return json(res, 200, { text: '' })
+      if (raw && silent(audio)) return console.log(`[voice] ${audio.length} bytes -> silence`), json(res, 200, { text: '' })
       const said = words(await transcribe(raw ? wav(audio) : audio, 'dictation.wav'))
+      console.log(`[voice] ${audio.length} bytes -> ${said ? `${said.length} chars` : 'no words'}`) // never the words themselves
       // ?cmd: a spoken command, answered with what it would do; nothing happens until the glasses make the call.
       if (url.searchParams.has('cmd')) return json(res, 200, { text: said, ...(await commandPlan(ownerId, await command(said, Date.now()))) })
       const r = db.reqs.find(x => x.id === url.searchParams.get('id') && x.ownerId === ownerId)

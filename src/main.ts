@@ -58,15 +58,26 @@ const stored = () => {
 }
 let token = new URLSearchParams(location.search).get('token') || (await bridge.getLocalStorage('booked_token')) || stored() || ''
 
+// A request that hangs (the phone lost its connection) gives up, so the app never waits
+// forever with every tap ignored. It fails like no connection (a TypeError).
 async function api<T>(path: string, body?: object): Promise<T> {
-  const r = await fetch(API + path, {
-    method: body ? 'POST' : 'GET',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: body instanceof Blob ? body : body && JSON.stringify(body), // a Blob: dictation audio
-  })
-  if (r.status === 401) throw new Error('unlinked')
-  if (!r.ok) throw new Error(`Server ${r.status}`)
-  return r.json()
+  const stop = new AbortController()
+  const timer = setTimeout(() => stop.abort(), body instanceof Blob ? 45_000 : 12_000) // dictation audio uploads longer
+  try {
+    const r = await fetch(API + path, {
+      method: body ? 'POST' : 'GET',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: body instanceof Blob ? body : body && JSON.stringify(body), // a Blob: dictation audio
+      signal: stop.signal,
+    })
+    if (r.status === 401) throw new Error('unlinked')
+    if (!r.ok) throw new Error(`Server ${r.status}`)
+    return await r.json()
+  } catch (e) {
+    throw stop.signal.aborted ? new TypeError('timed out') : e
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 // ---------- Layout: everything sits in the top of the view, the rest stays clear ----------
@@ -98,7 +109,7 @@ let statusShown = ''
 let toast = ''
 let toastUntil = 0
 let lastNotice = -1
-let busy = false
+let busy = 0 // when the action under way started (0: none); taps wait for it
 let fails = 0 // polls in a row that failed
 let auto = false // an answer is on its way: open the next card once its result showed, unless the owner taps first
 let sentAt = 0 // server time the last held action went out
@@ -376,7 +387,7 @@ async function onEvent(e: EvenHubEvent) {
       flash('Already sent, too late to undo')
       return void (await renderHome())
     }
-    busy = true
+    busy = Date.now()
     const was = state.pending!
     try {
       flash((await api<{ toast: string }>('/api/undo', { id: was.id })).toast)
@@ -388,7 +399,7 @@ async function onEvent(e: EvenHubEvent) {
     } catch (err) {
       flash(plain(err, 'undone'))
     } finally {
-      busy = false
+      busy = 0
     }
     return void (await renderHome())
   }
@@ -416,12 +427,12 @@ async function onEvent(e: EvenHubEvent) {
   }
   // Home is a text view (undo is handled above): a tap opens the oldest request, else the menu.
   if (screen === 'home' && types.includes(OsEventTypeList.CLICK_EVENT)) {
-    busy = true
+    busy = Date.now()
     try {
       if (state?.requests[0]) await openRequest(state.requests[0])
       else await openMenu()
     } finally {
-      busy = false
+      busy = 0
     }
     return
   }
@@ -430,7 +441,7 @@ async function onEvent(e: EvenHubEvent) {
   const opt = rows[e.listEvent?.currentSelectItemIndex ?? 0]
   if (!opt) return
 
-  busy = true
+  busy = Date.now()
   try {
     if (screen === 'menu') {
       if (opt.id === 'schedule') return void (await openDays())
@@ -481,7 +492,7 @@ async function onEvent(e: EvenHubEvent) {
     auto = false // the state may be stale: don't reopen the card just answered
     flash(plain(err))
   } finally {
-    busy = false
+    busy = 0
   }
   await renderHome()
 }
@@ -491,13 +502,20 @@ bridge.onEvenHubEvent(e => void onEvent(e))
 // The undo countdown ticks every second while something is held. Once the answer went
 // out and its result showed, the next waiting card opens, unless the owner tapped meanwhile.
 setInterval(async () => {
+  // Never stuck: an action still running after 20 s (a hung page update) is given up.
+  if (busy && Date.now() - busy > 20_000) {
+    busy = 0
+    open = null
+    flash('Something got stuck, try again')
+    return void renderHome().catch(() => {})
+  }
   if (screen !== 'home' || !state || busy) return
   if (auto && !state.pending && Date.now() > toastUntil) {
     auto = false
     if (!state.requests[0]) return
-    busy = true
+    busy = Date.now()
     guardUntil = Date.now() + 1000
-    await openRequest(state.requests[0]).finally(() => (busy = false))
+    await openRequest(state.requests[0]).finally(() => (busy = 0))
   } else if (state.pending) void renderHome()
 }, 1000)
 
