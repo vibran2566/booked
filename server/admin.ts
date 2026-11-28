@@ -215,7 +215,8 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, url: U
       googleReady, // this server can connect Google Calendar
       ics: biz.ics ?? [],
       // Customer messages: Telegram Business connected (and allowed to reply), or the booking link instead.
-      chats: { connected: !!biz.connId, canReply: biz.rights?.can_reply !== false, bot: deps.bot(), link: `https://t.me/${deps.bot()}?start=b${ownerId}` },
+      // viaLink: a customer has already come in through the booking link, so messages do reach Booked.
+      chats: { connected: !!biz.connId, viaLink: Object.values(db.customers).includes(ownerId), canReply: biz.rights?.can_reply !== false, bot: deps.bot(), link: `https://t.me/${deps.bot()}?start=b${ownerId}` },
     })
   }
 

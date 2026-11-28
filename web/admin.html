@@ -1033,7 +1033,7 @@ function renderReqs() {
   const list = reqView === 'now' ? now : later
   $('#reqs').innerHTML = list.length ? list.map(reqRow).join('') : `<p class="empty">${reqView === 'now' ? 'No messages waiting.' : 'Nothing put off for later.'}</p>`
   // Not connected to Telegram chats: say so where the messages would be, with the way to fix it.
-  $('#chatsbanner').hidden = S.chats.connected
+  $('#chatsbanner').hidden = S.chats.connected || S.chats.viaLink
 }
 $('#reqtabs').addEventListener('click', e => {
   const b = e.target.closest('button')
