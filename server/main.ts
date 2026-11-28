@@ -727,7 +727,9 @@ async function answer(req: Req, option: string): Promise<string> {
     if (!offered(req, start, Date.now())) return reopen("That time isn't offered")
     const moving = req.intent === 'move' && appt ? appt : undefined
     if (await clashes(biz, start, start + biz.slotMin * MIN, moving?.id, req.id)) return reopen('Slot just got taken. Pick another')
-    await send(biz, req.chatId, req.via, say({ k: 'offer', start }, Date.now(), req.lang))
+    // A move names the appointment it replaces, so it can't read as a second booking.
+    const text = moving ? moveText(moving.name, moving.start, start, Date.now(), req.lang) : say({ k: 'offer', start }, Date.now(), req.lang)
+    await send(biz, req.chatId, req.via, text)
     Object.assign(req, { offer: { start, at: Date.now(), move: !!moving }, snooze: Date.now() + 120 * MIN, queued: Date.now() })
     return reopen(`Asked ${name} about ${label(start, Date.now())}`)
   }

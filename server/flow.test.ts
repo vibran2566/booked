@@ -4,6 +4,7 @@ import { test, describe, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { card, cardText, timeRow } from './plan.ts'
+import { moveText } from './schedule.ts'
 import { fakeTelegram, boot, empty } from './testkit.ts'
 
 const MIN = 60_000
@@ -211,6 +212,42 @@ describe('more times', () => {
       assert.ok(starts.every((t: number, i: number) => i === 0 || t - starts[i - 1] >= 45 * MIN), 'a slot apart')
       assert.ok(starts.every((t: number) => t >= at(8) && t < at(21)), String(times.map((o: any) => o.label))) // plenty free: all on the day they asked
       assert.ok((await (await s.api('/api/act', { method: 'POST', headers: auth, body: JSON.stringify({ id: 'a', option: times[0].id }) })).json()).pending)
+    } finally {
+      s.stop()
+      tg.close()
+    }
+  })
+})
+
+describe('asking about a move', () => {
+  test('the question word for word, when the new time is on another day', () => {
+    const now = new Date(2026, 10, 27, 12).getTime()
+    assert.equal(
+      moveText('Maria', new Date(2026, 10, 27, 18, 30).getTime(), new Date(2026, 10, 28, 8).getTime(), now),
+      'Hi Maria, could we move your appointment from today at 6:30 PM to tomorrow at 8:00 AM? Reply yes, or tell me a time that works.',
+    )
+  })
+
+  test('names the appointment it replaces, so it never reads as a second booking', async () => {
+    const tg = await fakeTelegram()
+    const d = new Date()
+    d.setDate(d.getDate() + 1)
+    d.setHours(0, 0, 0, 0)
+    const at = (h: number, m = 0) => d.getTime() + (h * 60 + m) * MIN
+    const s = await boot({
+      ...empty(),
+      biz: { 5: { ownerId: 5, name: 'Shop', hours: { open: 8 * 60, close: 21 * 60, days: [0, 1, 2, 3, 4, 5, 6] }, slotMin: 45 } },
+      devices: { dev: 5 },
+      reqs: [{ id: 'm', ownerId: 5, chatId: 902, via: 'bot', name: 'Maria', text: 'can we move to later?', at: Date.now(), intent: 'move', slots: [at(18)], when: { days: [d.getTime()] }, status: 'new' }],
+      appts: [{ id: 'a', ownerId: 5, chatId: 902, via: 'bot', name: 'Maria', start: at(15), end: at(15, 45), status: 'booked' }],
+    }, tg.url)
+    try {
+      const auth = { Authorization: 'Bearer dev' }
+      const [c] = (await (await s.api('/api/state', { headers: auth })).json()).requests
+      assert.equal(c.options[0].label, 'Ask to move to Tmrw 6:00 PM')
+      assert.ok((await (await s.api('/api/act', { method: 'POST', headers: auth, body: JSON.stringify({ id: 'm', option: c.options[0].id }) })).json()).pending)
+      await sleep(5800)
+      assert.deepEqual(tg.sent.filter(m => m.chat_id === 902).map(m => m.text), ['Hi Maria, could we move your appointment from tomorrow at 3:00 PM to 6:00 PM? Reply yes, or tell me a time that works.'])
     } finally {
       s.stop()
       tg.close()
