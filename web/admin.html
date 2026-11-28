@@ -413,16 +413,21 @@ html.tg .rail { top: var(--tg-top); height: calc(100vh - var(--tg-top)); }
         </form>
       </section>
 
-      <!-- Right after the setup is saved: calendars Booked should keep clear of (optional). -->
-      <section id="calendars" hidden>
-        <p class="banner"><b>Saved. Your glasses are ready.</b> Now connect your customers, so their messages reach your glasses.</p>
+      <!-- Right after the setup is saved: step 4, connect customers; then step 5, calendars (optional). -->
+      <section id="chats" hidden>
+        <p class="banner"><b>Saved. Your glasses are ready.</b> Now connect your customers.</p>
         <div class="panels" style="margin-top:16px">
           <div class="panel wide">
-            <div class="step"><span class="n">4</span><div><h3>Connect your customers</h3><p class="hint">How customer messages reach Booked.</p></div></div>
+            <div class="step"><span class="n">4</span><div><h3>Connect your customers</h3><p class="hint">So their messages reach your glasses.</p></div></div>
             <div id="chatsetup"></div>
           </div>
+          <div class="panel wide"><button type="button" class="btn primary full" id="chatsnext">Next</button></div>
+        </div>
+      </section>
+      <section id="calendars" hidden>
+        <div class="panels">
           <div class="panel wide">
-            <div class="step"><span class="n">5</span><div><h3>Link your calendar</h3><p class="hint">Optional. You can do both later in Hours &amp; prices.</p></div></div>
+            <div class="step"><span class="n">5</span><div><h3>Link your calendar</h3><p class="hint">Optional. You can do this later in Hours &amp; prices.</p></div></div>
             <div id="calsetup"></div>
           </div>
           <div class="panel wide"><button type="button" class="btn primary full" id="caldone">Done</button></div>
@@ -493,7 +498,7 @@ let SID = sessionStorage.getItem('booked_sid') || '' // Mini App session (cookie
 const WEEK = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const ORDER = [1, 2, 3, 4, 5, 6, 0] // days listed Monday first
 const LENGTHS = [15, 30, 45, 60, 90]
-const TITLES = { schedule: 'Schedule', requests: 'Requests', settings: 'Hours & prices', calendars: 'Almost done' }
+const TITLES = { schedule: 'Schedule', requests: 'Requests', settings: 'Hours & prices', chats: 'Almost done', calendars: 'Last step' }
 let calStep = false // the setup was just saved: show the calendar step once
 let S = null // state from the server
 let day = 0 // index into S.days
@@ -579,7 +584,7 @@ async function load() {
     return showTab('setup')
   }
   setupShown = false
-  if (tab === 'setup') tab = calStep ? 'calendars' : 'schedule'
+  if (tab === 'setup') tab = calStep ? 'chats' : 'schedule'
   renderCalendars($('#calsetup'))
   renderChats($('#chatsetup'))
   renderDays()
@@ -591,7 +596,7 @@ async function load() {
 
 function showTab(t) {
   tab = t
-  for (const id of ['setup', 'calendars', 'schedule', 'requests', 'settings']) $('#' + id).hidden = id !== t
+  for (const id of ['setup', 'chats', 'calendars', 'schedule', 'requests', 'settings']) $('#' + id).hidden = id !== t
   for (const n of document.querySelectorAll('[data-tab]')) {
     n.setAttribute(n.closest('.bottomnav') ? 'aria-selected' : 'aria-current', n.dataset.tab === t ? (n.closest('.bottomnav') ? 'true' : 'page') : 'false')
   }
@@ -1089,11 +1094,11 @@ function renderChats(root) {
   root.innerHTML = c.connected
     ? `<div class="calrow"><div><b>Telegram chats</b><p class="hint">${c.canReply ? 'Customers who message you on Telegram show up on your glasses.' : `Connected, but Booked may not reply. In Telegram → Settings → Telegram Business → Chatbots → @${esc(c.bot)}, allow "Reply to messages".`}</p></div>
         <span class="pill ${c.canReply ? 'pill-good' : 'pill-warn'}">${c.canReply ? 'Connected' : 'Needs a setting'}</span></div>`
-    : `<div class="calrow"><div><b>Answer your Telegram chats</b><p class="hint">Customers keep messaging you as usual; Booked reads it and you answer from your glasses. Needs Telegram Premium.</p>
-        <ol class="steps"><li>In Telegram: Settings → Telegram Business → Chatbots</li>
+    : `<div class="calrow"><div><b>Your Telegram chats</b><p class="hint">Needs Telegram Premium.</p>
+        <ol class="steps"><li>Telegram Settings → Telegram Business → Chatbots</li>
           <li>Add <b>@${esc(c.bot)}</b> <button type="button" class="btn small" data-copy="@${esc(c.bot)}">Copy</button></li>
-          <li>Under Exclude, pick "My contacts", so chats with family and friends stay private</li></ol></div></div>
-      <div class="calrow"><div><b>No Telegram Premium?</b><p class="hint">Share your booking link. Customers message the Booked bot instead, and it works the same.</p></div>
+          <li>Exclude "My contacts" to keep friends private</li></ol></div></div>
+      <div class="calrow"><div><b>No Premium?</b><p class="hint">Send customers this link instead.</p></div>
         <div class="icsadd"><input type="text" readonly value="${esc(c.link)}" aria-label="Your booking link"><button type="button" class="btn" data-copy="${esc(c.link)}">Copy</button></div></div>`
 }
 for (const id of ['#chatsetup', '#chatsettings']) $(id).addEventListener('click', async e => {
@@ -1153,6 +1158,10 @@ for (const id of ['#calsetup', '#calsettings']) $(id).addEventListener('click', 
 })
 $('#chatsgo').onclick = () => {
   showTab('settings')
+  scrollTo(0, 0)
+}
+$('#chatsnext').onclick = () => {
+  showTab('calendars')
   scrollTo(0, 0)
 }
 $('#caldone').onclick = () => {
