@@ -1047,11 +1047,6 @@ async function serveApp(path: string, res: http.ServerResponse) {
 }
 
 const server = http.createServer(async (req, res) => {
-  // shortcut: one line per glasses API call (never bodies), to see why the packaged app gets "No connection" on the G2; drop once that's solved.
-  const t0 = Date.now()
-  const path = (req.url ?? '').split('?')[0]
-  if (path.startsWith('/api/') && !path.startsWith('/api/admin/'))
-    res.on('finish', () => (path === '/api/pair' && res.statusCode === 200 ? undefined : console.log(`[api] ${req.method} ${path} ${res.statusCode} ${Date.now() - t0}ms origin=${req.headers.origin ?? '-'} via=${req.headers['tailscale-funnel-request'] ? 'funnel' : req.headers['tailscale-user-login'] ? 'tailnet' : 'direct'}`)))
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type')
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
