@@ -24,6 +24,7 @@ type Deps = {
   choose: (ownerId: number, reqId: string, option: string) => Promise<object> // picks one, as the glasses do
   more: (ownerId: number, reqId: string) => Promise<object> // More times for a card, as on the glasses
   appt: (ownerId: number, action: string, b: object) => Promise<object> // the glasses' schedule actions: propose (ask to move), late
+  setupDone: (biz: Biz) => Promise<void> // the bot's "You're all set" after the first save
 }
 
 const MIN = 60_000
@@ -279,6 +280,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, url: U
     if (info.length > 600) throw fail(400, 'Keep prices & info under 600 characters')
     biz.info = info || undefined
     biz.name = name
+    const first = !!biz.setupNeeded
     delete biz.setupNeeded // hours, length and prices are the owner's now, not guesses
     biz.slotMin = slotMin
     // open/close stay the widest span so anything that ignores byDay still sees sensible hours.
@@ -290,6 +292,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, url: U
       ...(breaks.length ? { breaks } : {}),
     }
     save()
+    if (first) void deps.setupDone(biz) // the bot says what's next, in the chat they set up from
     return json(res, 200, { toast: 'Saved' })
   }
 

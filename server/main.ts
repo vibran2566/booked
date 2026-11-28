@@ -269,22 +269,25 @@ function businessStatus(biz: Biz): string {
   return 'connected ✓'
 }
 
-// A checklist: what's done is ticked, what's left says exactly what to do. Calendars, breaks
-// and the rest live in the dashboard (the Open Booked button under this message).
+const glassesLinked = (biz: Biz) => Object.values(db.devices).includes(biz.ownerId)
+// Only the next step, never the whole list: link the glasses, then set the hours (the dashboard
+// says when that's done, see setupDone), then a short status. A Telegram Business connection
+// that needs attention is said first, whatever the step.
 function setupText(biz: Biz): string {
-  const dash = miniApp() ? 'tap Open Booked below' : 'send /admin'
-  const glasses = Object.values(db.devices).includes(biz.ownerId)
-  return [
-    `Booked for ${biz.name}`,
-    '',
-    glasses ? '✓ Glasses linked' : '• Link your glasses: open Booked on your G2 and send me the 6-digit code it shows.',
-    biz.setupNeeded ? `• Set your hours, appointment length and prices: ${dash}.` : `✓ ${hoursText(biz.hours)}, ${biz.slotMin}-min appointments`,
-    biz.connId
-      ? `✓ Telegram chats: ${businessStatus(biz)}`
-      : `• Optional, to answer your Telegram chats (needs Premium): ${businessStatus(biz)}, then in Exclude pick "My contacts". No Premium? Customers can book through https://t.me/${botName}?start=b${biz.ownerId}`,
-    '',
-    `Calendars, breaks and everything else: ${dash}. Privacy: ${base()}/privacy`,
-  ].join('\n')
+  const chats = biz.connId || biz.connOff ? `Telegram chats: ${businessStatus(biz)}\n\n` : ''
+  if (!glassesLinked(biz)) return `${chats}${chats ? 'Next' : 'Welcome to Booked'}: open Booked on your G2 glasses and send me the 6-digit code it shows.`
+  if (biz.setupNeeded) return `${chats}Next: set your opening hours, appointment length and prices ${miniApp() ? 'in the Booked dashboard.' : '(send /admin).'}`
+  return `${chats}Booked for ${biz.name}: ${hoursText(biz.hours)}, ${biz.slotMin}-min appointments. ${miniApp() ? 'Tap Open Booked to change anything.' : 'Send /admin to change anything.'}`
+}
+// The dashboard button goes with the message once there's something to do in it.
+const dashButton = (biz: Biz) => (miniApp() && glassesLinked(biz) ? { reply_markup: openBooked() } : {})
+
+// The setup was just saved in the dashboard: the owner is done; Telegram chats are the one optional extra.
+async function setupDone(biz: Biz) {
+  const chats = biz.connId
+    ? 'Customers who message you on Telegram now show up on your glasses.'
+    : `Optional: let Booked answer your Telegram chats too (needs Telegram Premium): Settings → Telegram Business → Chatbots → add @${botName}, then in Exclude pick "My contacts". No Premium? Customers can book through this link: https://t.me/${botName}?start=b${biz.ownerId}`
+  await tg('sendMessage', { chat_id: biz.ownerId, text: `You're all set ✓ Your glasses are ready.\n\n${chats}` }).catch(e => console.warn('Setup message failed:', e.message))
 }
 
 const CODE = /^\d{6}$/ // glasses pairing code
@@ -375,7 +378,7 @@ async function onBotMessage(m: any) {
     if (!miniApp()) return reply(`Your Booked dashboard (the link works once, for 10 minutes):\n${loginLink(biz.ownerId)}`)
     return tg('sendMessage', { chat_id: m.chat.id, text: 'Your Booked dashboard:', reply_markup: openBooked() })
   }
-  return tg('sendMessage', { chat_id: m.chat.id, text: setupText(biz), ...(miniApp() ? { reply_markup: openBooked() } : {}) })
+  return tg('sendMessage', { chat_id: m.chat.id, text: setupText(biz), ...dashButton(biz) })
 }
 
 // The dashboard opens as a Telegram Mini App, signed in by Telegram itself. Mini
@@ -424,7 +427,7 @@ async function onUpdate(u: any) {
     save()
     await ownerMenu(biz.ownerId)
     const off = `Booked is no longer connected to your Telegram Business account (it was removed under Chatbots, or Telegram Premium ended), so it doesn't see or answer customer chats. Your bookings and settings are kept. To reconnect: Settings → Telegram Business → Chatbots → add @${botName}. Customers can still book through your link: https://t.me/${botName}?start=b${biz.ownerId}`
-    await tg('sendMessage', { chat_id: c.user_chat_id, text: c.is_enabled ? setupText(biz) : off, ...(c.is_enabled && miniApp() ? { reply_markup: openBooked() } : {}) })
+    await tg('sendMessage', { chat_id: c.user_chat_id, text: c.is_enabled ? setupText(biz) : off, ...(c.is_enabled ? dashButton(biz) : {}) })
     return
   }
   // Customers fix typos and take messages back: the open card follows.
@@ -1070,7 +1073,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (url.pathname === '/privacy') return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(await readFile('web/privacy.html'))
-    if (url.pathname === '/admin' || url.pathname.startsWith('/api/admin/')) return admin(req, res, url, { busyTimes, send, hold, undo, notices, reach: reachOf, cards, choose, more: moreTimes, appt: apptAction })
+    if (url.pathname === '/admin' || url.pathname.startsWith('/api/admin/')) return admin(req, res, url, { busyTimes, send, hold, undo, notices, reach: reachOf, cards, choose, more: moreTimes, appt: apptAction, setupDone })
     if (!url.pathname.startsWith('/api/')) return serveApp(url.pathname, res)
 
     const ownerId = db.devices[(req.headers.authorization ?? '').replace(/^Bearer /, '')]
