@@ -77,6 +77,14 @@ describe('telegram', () => {
     assert.equal(m.reply_markup, undefined) // nothing to open yet
   })
 
+  test('an owner tapping their own booking link stays the owner, not their own customer', async () => {
+    await start({ ...empty(), biz: { 5: owner } })
+    tg.message(5, '/start b5')
+    await waitFor(() => calls('sendMessage', 5).length === 1)
+    assert.match(calls('sendMessage', 5)[0].text, /^That’s your booking link for customers/)
+    assert.equal(db().customers[5], undefined)
+  })
+
   test('a new owner who pairs their glasses gets the dashboard straight away, no /start needed', async () => {
     await start({ ...empty(), pairs: { p1: { code: '424242', expires: Date.now() + 10 * MIN } } })
     tg.message(910, '424242')

@@ -63,6 +63,8 @@ const booked = (ownerId: number) => db.appts.filter(a => a.ownerId === ownerId &
 // shortcut: in memory, seeded from saved requests, so after a restart a chat whose last message was a bare "thanks" counts as too old until they write again; persist it in the store if that bites.
 const lastIn = new Map<string, number>()
 const chatKey = (ownerId: number, chatId: number) => `${ownerId}:${chatId}`
+// An owner who tapped their own booking link before that was caught is their own customer: undo it.
+for (const [chat, owner] of Object.entries(db.customers)) if (Number(chat) === owner) delete db.customers[chat]
 for (const r of db.reqs) if (r.via === 'business') lastIn.set(chatKey(r.ownerId, r.chatId), Math.max(r.at, lastIn.get(chatKey(r.ownerId, r.chatId)) ?? 0))
 const reachOf = (a: Appt): Reach => reach(a, lastIn.get(chatKey(a.ownerId, a.chatId)), Date.now())
 
@@ -320,6 +322,8 @@ async function onBotMessage(m: any) {
   if (link) {
     const biz = db.biz[link[1]]
     if (!biz) return reply('This booking link is no longer active.')
+    // The owner tapping their own link (it's in their setup messages) stays the owner, not a customer.
+    if (biz.ownerId === m.from.id) return reply('That’s your booking link for customers: share it with them, and they can book through me. To try it yourself, open it from another Telegram account.')
     db.customers[m.chat.id] = biz.ownerId
     save()
     return reply(`Hi! You're booking with ${biz.name}. Tell me when you'd like to come in, e.g. "Thursday after 5".`)
