@@ -215,14 +215,14 @@ function homeText(s: State): string {
   return `${status(s)}\n${fit(hint)}`
 }
 
-// A new owner: Booked can't guess opening hours, appointment length or prices, so
-// nothing else shows until they're saved in the dashboard. A tap checks again.
-const SETUP = 'Set up Booked first\nIn Telegram, open the Booked bot\'s dashboard\nand set your opening hours, appointment length\nand prices. Booked can\'t guess these.\nTap to check again'
+// A new owner: nothing else shows until the hours are saved in the dashboard; the bot in
+// Telegram walks them through it. The main loop re-checks every few seconds (a tap does too).
+const SETUP = 'Follow the instructions in Telegram'
 
 async function renderHome() {
   if (!state) return
   if (state.setupNeeded) {
-    if (screen !== 'setup') await show('setup', { textObject: [text(1, 'setup', 0, 180, SETUP, 1)] })
+    if (screen !== 'setup') await show('setup', { textObject: [text(1, 'setup', 0, 72, SETUP, 1)] })
     return
   }
   const content = homeText(state)
