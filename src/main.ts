@@ -43,6 +43,7 @@ type State = {
   notice?: { text: string; at: number; ok?: boolean } // result of the last action that went out; ok false: it didn't
   serverNow: number
   voice?: boolean // the server can write down dictation
+  setupNeeded?: boolean // new owner: hours, length and prices aren't set in the dashboard yet
 }
 
 const bridge = await waitForEvenAppBridge()
@@ -60,21 +61,22 @@ let token = new URLSearchParams(location.search).get('token') || (await bridge.g
 
 // A request that hangs (the phone lost its connection) gives up, so the app never waits
 // forever with every tap ignored. It fails like no connection (a TypeError).
+// No AbortSignal on the request: the Even app's WebView failed every request that had one.
 async function api<T>(path: string, body?: object): Promise<T> {
-  const stop = new AbortController()
-  const timer = setTimeout(() => stop.abort(), body instanceof Blob ? 45_000 : 12_000) // dictation audio uploads longer
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const giveUp = new Promise<never>((_, fail) => (timer = setTimeout(() => fail(new TypeError('timed out')), body instanceof Blob ? 45_000 : 12_000)))
   try {
-    const r = await fetch(API + path, {
-      method: body ? 'POST' : 'GET',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: body instanceof Blob ? body : body && JSON.stringify(body), // a Blob: dictation audio
-      signal: stop.signal,
-    })
+    const r = await Promise.race([
+      fetch(API + path, {
+        method: body ? 'POST' : 'GET',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: body instanceof Blob ? body : body && JSON.stringify(body), // a Blob: dictation audio
+      }),
+      giveUp,
+    ])
     if (r.status === 401) throw new Error('unlinked')
     if (!r.ok) throw new Error(`Server ${r.status}`)
     return await r.json()
-  } catch (e) {
-    throw stop.signal.aborted ? new TypeError('timed out') : e
   } finally {
     clearTimeout(timer)
   }
@@ -95,7 +97,7 @@ const list = (id: number, name: string, y: number, rows: number, items: string[]
     itemContainer: new ListItemContainerProperty({ itemCount: items.length, itemName: items, itemWidth: W, isItemSelectBorderEn: 1 }),
   })
 
-type Screen = 'home' | 'menu' | 'request' | 'more' | 'late' | 'days' | 'day' | 'appt' | 'move' | 'pair' | 'voice'
+type Screen = 'home' | 'setup' | 'menu' | 'request' | 'more' | 'late' | 'days' | 'day' | 'appt' | 'move' | 'pair' | 'voice'
 let screen: Screen | null = null
 let state: State | null = null
 let skew = 0 // server clock minus ours, for the undo countdown
@@ -201,8 +203,16 @@ function homeText(s: State): string {
   return `${status(s)}\n${fit(hint)}`
 }
 
+// A new owner: Booked can't guess opening hours, appointment length or prices, so
+// nothing else shows until they're saved in the dashboard. A tap checks again.
+const SETUP = 'Set up Booked first\nIn Telegram, open the Booked bot\'s dashboard\nand set your opening hours, appointment length\nand prices. Booked can\'t guess these.\nTap to check again'
+
 async function renderHome() {
   if (!state) return
+  if (state.setupNeeded) {
+    if (screen !== 'setup') await show('setup', { textObject: [text(1, 'setup', 0, 180, SETUP, 1)] })
+    return
+  }
   const content = homeText(state)
   if (screen !== 'home') await show('home', { textObject: [text(1, 'status', 0, 72, content, 1)] })
   else if (content !== statusShown) await bridge.textContainerUpgrade(new TextContainerUpgrade({ containerID: 1, containerName: 'status', content }))
@@ -414,7 +424,7 @@ async function onEvent(e: EvenHubEvent) {
 
   if (types.includes(OsEventTypeList.DOUBLE_CLICK_EVENT)) {
     // Back to the fixed parent (see Navigation above); from home, exit.
-    if (screen === 'home' || screen === 'pair') await bridge.shutDownPageContainer(1)
+    if (screen === 'home' || screen === 'pair' || screen === 'setup') await bridge.shutDownPageContainer(1)
     else if (screen === 'days') await openMenu()
     else if (screen === 'more' && open) await openRequest(open)
     else if (screen === 'menu') await renderHome()
@@ -423,6 +433,11 @@ async function onEvent(e: EvenHubEvent) {
     else if ((screen === 'move' || screen === 'late') && appt) await openAppt(appt)
     else if (screen === 'late') await openMenu()
     else await renderHome()
+    return
+  }
+  // Setup: a tap checks whether the dashboard settings are saved yet.
+  if (screen === 'setup') {
+    if (types.includes(CLICK_EVENT)) await refresh().then(renderHome).catch(() => {})
     return
   }
   // Home is a text view (undo is handled above): a tap opens the oldest request, else the menu.
@@ -526,7 +541,7 @@ for (;;) {
     if (!token) await pair()
     await refresh()
     if (!busy) {
-      if (screen === 'home' || screen === 'pair' || screen === null) await renderHome()
+      if (screen === 'home' || screen === 'pair' || screen === 'setup' || screen === null) await renderHome()
       else if (screen === 'request') {
         // A follow-up message changed the open request: redraw it with the new times.
         // Answered elsewhere (dashboard, phone): back home instead of a stale card.

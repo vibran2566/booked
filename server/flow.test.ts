@@ -254,3 +254,26 @@ describe('asking about a move', () => {
     }
   })
 })
+
+describe('setup first', () => {
+  test('a new owner sees setup on the glasses until hours, length and prices are saved', async () => {
+    const tg = await fakeTelegram()
+    const s = await boot({
+      ...empty(),
+      biz: { 5: { ownerId: 5, name: 'Shop', hours: { open: 540, close: 1140, days: [1, 2, 3, 4, 5, 6] }, slotMin: 45, setupNeeded: true } },
+      devices: { dev: 5 },
+      sessions: { sid: { ownerId: 5, expires: Date.now() + 60 * MIN } },
+    }, tg.url)
+    try {
+      const state = async () => (await (await s.api('/api/state', { headers: { Authorization: 'Bearer dev' } })).json()).setupNeeded
+      assert.equal(await state(), true)
+      const week = Array(7).fill({ open: 540, close: 1140 })
+      const saved = await s.api('/api/admin/settings', { method: 'POST', headers: { 'X-Booked-Session': 'sid' }, body: JSON.stringify({ name: 'Shop', slotMin: 30, week, info: 'Cut $30' }) })
+      assert.equal(saved.status, 200)
+      assert.equal(await state(), false)
+    } finally {
+      s.stop()
+      tg.close()
+    }
+  })
+})

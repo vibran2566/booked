@@ -12,6 +12,7 @@ export type Biz = {
   hours: Hours
   slotMin: number
   info?: string // "Prices & info": the owner's own text, sent word for word to questions
+  setupNeeded?: boolean // new, hasn't saved settings in the dashboard yet: the glasses ask for that first
 }
 export type Req = {
   id: string
@@ -124,7 +125,7 @@ export function prune(now = Date.now()) {
 export const DEFAULT_HOURS: Hours = { open: 9 * 60, close: 19 * 60, days: [1, 2, 3, 4, 5, 6] }
 
 export function bizFor(ownerId: number, name: string): Biz {
-  return (db.biz[ownerId] ??= { ownerId, name, hours: DEFAULT_HOURS, slotMin: 45 })
+  return (db.biz[ownerId] ??= { ownerId, name, hours: DEFAULT_HOURS, slotMin: 45, setupNeeded: true })
 }
 
 export const id = () => Math.random().toString(36).slice(2, 10)

@@ -121,7 +121,7 @@ describe('voice server', () => {
     const n = ai.uploads.length
     const r = await post('/api/voice?id=r1', pcm)
     assert.equal(r.status, 200)
-    assert.deepEqual(await r.json(), { text: 'Sure, 25 dollars for a fade' }) // tidying failed (not faked): the transcript as is
+    assert.deepEqual(await r.json(), { text: 'Sure, 25 dollars for a fade' }) // already punctuated: exactly as said
     const up = ai.uploads.at(-1)!
     assert.equal(ai.uploads.length, n + 1)
     assert.equal(up.name, 'dictation.wav')
@@ -130,6 +130,14 @@ describe('voice server', () => {
     // Silence is never sent to the transcriber (it invents text for it): nothing was caught.
     assert.deepEqual(await (await post('/api/voice?id=r1', new Uint8Array(5 * 32000))).json(), { text: '' })
     assert.equal(ai.uploads.length, n + 1)
+    // No punctuation in the transcript: it is added, every word kept; a version that changes a word isn't used.
+    ai.text = 'sure 25 dollars for a fade'
+    ai.chat = 'Sure, 25 dollars for a fade.'
+    assert.deepEqual(await (await post('/api/voice?id=r1', pcm)).json(), { text: 'Sure, 25 dollars for a fade.' })
+    ai.chat = 'Sure, twenty-five dollars for a fade.'
+    assert.deepEqual(await (await post('/api/voice?id=r1', pcm)).json(), { text: 'Sure 25 dollars for a fade.' })
+    ai.text = 'Sure, 25 dollars for a fade'
+    ai.chat = ''
     // Only Maria's chat (900) matters: earlier tests' plain-bot customers get instant "Got it" replies.
     const toMaria = () => tg.sent.filter(m => m.method === 'sendMessage' && m.chat_id === 900)
     assert.deepEqual(toMaria(), []) // nothing went out

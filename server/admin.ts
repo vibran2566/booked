@@ -209,6 +209,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, url: U
     if (info.length > 600) throw fail(400, 'Keep prices & info under 600 characters')
     biz.info = info || undefined
     biz.name = name
+    delete biz.setupNeeded // hours, length and prices are the owner's now, not guesses
     biz.slotMin = slotMin
     // open/close stay the widest span so anything that ignores byDay still sees sensible hours.
     biz.hours = {

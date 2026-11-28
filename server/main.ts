@@ -5,7 +5,7 @@ import { db, save, prune, bizFor, id, langOf, type Biz, type Req, type Appt } fr
 import { askedTime, candidates, label, midnight, nextDays, pickSlots, type Asked, type Interval, type When } from './time.ts'
 import { scheduleDays, moveSlots, walkInSlot, moveText, cancelText, reach, reachNote, proposalBusy, lateList, lateText, lateResult, type Reach } from './schedule.ts'
 import { aiName } from './ai.ts'
-import { voiceReady, transcribe, tidy, wav, silent, words, command, MAX_DICTATION, MAX_NOTE_S, MAX_NOTE_BYTES, type Command } from './voice.ts'
+import { voiceReady, transcribe, punctuate, wav, silent, words, command, MAX_DICTATION, MAX_NOTE_S, MAX_NOTE_BYTES, type Command } from './voice.ts'
 import { say } from './i18n.ts'
 import { planRequest, card, cardText, cardName, timeRow } from './plan.ts'
 import { authUrl, finishAuth, googleReady, googleBusy, googleInsert, googleMove, googleDelete } from './google.ts'
@@ -334,7 +334,10 @@ async function onBotMessage(m: any) {
     pair.token = crypto.randomUUID()
     db.devices[pair.token] = m.from.id
     save()
-    return reply('Glasses linked ✓')
+    await reply('Glasses linked ✓')
+    // A new owner: what Booked can't guess comes first.
+    if (db.biz[m.from.id]?.setupNeeded) await reply('Next: open the Booked dashboard (the Booked button below) and set your opening hours, appointment length and prices. Your glasses start once that is saved.')
+    return
   }
 
   // Only a business connection, a glasses code or an explicit /start setup makes someone an owner.
@@ -675,6 +678,7 @@ function state(ownerId: number) {
     notice: notices.get(ownerId),
     serverNow: now, // the glasses count down against this, not their own clock
     voice: voiceReady, // the glasses offer answering by voice and voice commands
+    setupNeeded: !!biz.setupNeeded, // the glasses ask for the dashboard setup first
   }
 }
 
@@ -1017,6 +1021,11 @@ async function serveApp(path: string, res: http.ServerResponse) {
 }
 
 const server = http.createServer(async (req, res) => {
+  // shortcut: one line per glasses API call (never bodies), to see why the packaged app gets "No connection" on the G2; drop once that's solved.
+  const t0 = Date.now()
+  const path = (req.url ?? '').split('?')[0]
+  if (path.startsWith('/api/') && !path.startsWith('/api/admin/'))
+    res.on('finish', () => (path === '/api/pair' && res.statusCode === 200 ? undefined : console.log(`[api] ${req.method} ${path} ${res.statusCode} ${Date.now() - t0}ms origin=${req.headers.origin ?? '-'}`)))
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type')
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
@@ -1088,7 +1097,7 @@ const server = http.createServer(async (req, res) => {
       // ?cmd: a spoken command, answered with what it would do; nothing happens until the glasses make the call.
       if (url.searchParams.has('cmd')) return json(res, 200, { text: said, ...(await commandPlan(ownerId, await command(said, Date.now()))) })
       const r = db.reqs.find(x => x.id === url.searchParams.get('id') && x.ownerId === ownerId)
-      return json(res, 200, { text: r ? await tidy(said, r.text) : said })
+      return json(res, 200, { text: r ? await punctuate(said) : said }) // exactly what they said
     }
     if (url.pathname === '/api/late' && req.method === 'POST') {
       const b = await readBody(req)
