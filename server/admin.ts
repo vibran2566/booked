@@ -191,6 +191,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, url: U
       info: biz.info ?? '',
       notice: deps.notices.get(ownerId),
       setupNeeded: !!biz.setupNeeded,
+      glasses: Object.values(db.devices).includes(ownerId), // a pair of glasses is linked
     })
   }
 

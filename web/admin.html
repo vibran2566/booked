@@ -4,269 +4,351 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
+<meta name="theme-color" content="#0a0a0b">
 <title>Booked</title>
 <style>
+/* A dark operator console: sidebar, title bar with a status pill, tabs with counts, tables.
+   Everything is min-width: 0 and wraps, so nothing spills out of its box at 320 px. */
 :root {
-  color-scheme: light dark;
-  --bg: #f5f4f0; --card: #fff; --text: #1c1c1e; --muted: #5f5f66; --line: #e2e0da;
-  --accent: #1d6b57; --accent-ink: #fff; --soft: #e3efea; --danger: #b42318; --block: #ecebe6; --raised: #fff;
-  --warn: #8a5a00; --warn-soft: #fbf0d9;
+  color-scheme: dark;
+  --bg: #0a0a0b; --panel: #111113; --panel-2: #17171a; --hover: #1c1c20;
+  --line: #232327; --line-2: #2e2e33;
+  --text: #ededf0; --muted: #93939c; --faint: #66666f;
+  --accent: #34c38f; --accent-ink: #06140e;
+  --green: #34c38f; --blue: #6ea8fe; --amber: #f0b450; --red: #f87171;
+  --r: 10px;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #111213; --card: #1b1c1e; --text: #ececec; --muted: #a3a3a8; --line: #2e2f33;
-    --accent: #6cc5a9; --accent-ink: #0b1f19; --soft: #1c2e28; --danger: #ff8a80; --block: #222326; --raised: #34353a;
-    --warn: #f3c56b; --warn-soft: #2d2616;
-  }
-}
-* { box-sizing: border-box; }
+* { box-sizing: border-box; min-width: 0; }
 html { -webkit-text-size-adjust: 100%; }
-body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow-x: hidden; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
+a { color: inherit; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 [hidden] { display: none !important; }
-
-.wrap { max-width: 640px; margin: 0 auto; padding: 0 16px; }
-header { padding: 20px 0 12px; }
-header small { color: var(--muted); font-size: 14px; font-weight: 600; letter-spacing: .02em; }
-h1 { margin: 2px 0 0; font-size: 26px; line-height: 1.2; overflow-wrap: anywhere; }
-h2 { margin: 0; font-size: 20px; line-height: 1.25; }
-h3 { margin: 0 0 4px; font-size: 16px; }
+svg { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 p { margin: 0; }
+h1, h2, h3 { margin: 0; line-height: 1.25; overflow-wrap: anywhere; }
+h1 { font-size: 22px; }
+h2 { font-size: 17px; }
+h3 { font-size: 15px; }
 .muted { color: var(--muted); }
-.small { font-size: 14px; }
-main { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+.faint { color: var(--faint); }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
 
-/* Tabs sit at the bottom, in thumb reach inside Telegram. */
-.tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; background: var(--card); border-top: 1px solid var(--line); padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); }
-.tabbar .tabs { max-width: 640px; margin: 0 auto; display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
-.tabbar button { min-height: 52px; border: 0; border-radius: 12px; background: transparent; font-weight: 600; font-size: 15px; color: var(--muted); display: grid; place-items: center; gap: 0; position: relative; }
-.tabbar button[aria-selected="true"] { color: var(--accent); background: var(--soft); }
-.tabbar .count { position: absolute; top: 6px; right: calc(50% - 46px); min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--danger); color: #fff; font-size: 12px; line-height: 20px; }
+/* ---------- Shell ---------- */
+.shell { display: grid; grid-template-columns: 272px minmax(0, 1fr); min-height: 100vh; }
+.side { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 6px; padding: 16px 12px; border-right: 1px solid var(--line); background: var(--bg); }
+.brand { display: flex; align-items: center; gap: 12px; padding: 6px 8px 14px; }
+.logo { width: 40px; height: 40px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line-2); display: grid; place-items: center; font-weight: 800; font-size: 18px; flex: none; }
+.brand b { display: block; font-size: 16px; }
+.brand small, .me small { display: block; color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.navlabel { padding: 14px 12px 4px; font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); }
+.nav { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid transparent; border-radius: var(--r); background: transparent; color: var(--muted); font-weight: 500; text-decoration: none; text-align: left; }
+.nav:hover { background: var(--hover); color: var(--text); }
+.nav[aria-current="page"] { background: var(--panel-2); border-color: var(--line-2); color: var(--text); }
+.nav span:first-of-type { flex: 1; }
+.count { min-width: 26px; height: 22px; padding: 0 8px; border-radius: 11px; display: inline-grid; place-items: center; font-size: 12.5px; font-weight: 600; background: var(--panel-2); color: var(--muted); border: 1px solid var(--line-2); }
+.count:empty { display: none; }
+.hours { display: grid; gap: 12px; }
+.count.red { background: color-mix(in srgb, var(--red) 18%, transparent); color: var(--red); border-color: color-mix(in srgb, var(--red) 35%, transparent); }
+.me { margin-top: auto; display: flex; align-items: center; gap: 10px; padding: 12px 8px 4px; border-top: 1px solid var(--line); }
+.me > div:nth-child(2) { flex: 1; }
+.me b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.btn { min-height: 48px; padding: 10px 16px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); font-weight: 600; text-align: center; }
+.main { display: flex; flex-direction: column; }
+.top { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 12px; padding: 14px 28px; min-height: 68px; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+.top .title { flex: 1; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.mbrand { display: none; }
+.status { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 11px; border-radius: 14px; font-size: 13px; font-weight: 600; border: 1px solid var(--line-2); color: var(--muted); white-space: nowrap; }
+.status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.status.ok { color: var(--green); border-color: color-mix(in srgb, var(--green) 40%, transparent); background: color-mix(in srgb, var(--green) 10%, transparent); }
+.status.warn { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 40%, transparent); background: color-mix(in srgb, var(--amber) 10%, transparent); }
+.iconbtn { width: 40px; height: 40px; flex: none; display: grid; place-items: center; border-radius: var(--r); border: 1px solid var(--line-2); background: var(--panel); color: var(--muted); }
+.iconbtn:hover { color: var(--text); background: var(--hover); }
+.content { padding: 20px 28px 40px; max-width: 1120px; width: 100%; }
+
+/* ---------- Pieces ---------- */
+.btn { min-height: 40px; padding: 8px 14px; border-radius: var(--r); border: 1px solid var(--line-2); background: var(--panel); font-weight: 600; font-size: 14px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; text-align: center; overflow-wrap: anywhere; }
+.btn:hover { background: var(--hover); }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-.btn.danger { color: var(--danger); }
-.btn.danger.armed { background: var(--danger); border-color: var(--danger); color: var(--card); }
-.btn:disabled { opacity: .5; cursor: default; }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn.soft { background: color-mix(in srgb, var(--blue) 12%, var(--panel)); border-color: color-mix(in srgb, var(--blue) 30%, transparent); }
+.btn.danger { color: var(--red); }
+.btn.danger.armed { background: var(--red); border-color: var(--red); color: #1a0606; }
+.btn.ghost { border-color: transparent; background: transparent; color: var(--muted); font-weight: 500; }
+.btn.ghost:hover { color: var(--text); background: var(--hover); }
 .btn.full { width: 100%; }
-.row { display: flex; gap: 8px; margin: 12px 0; }
-.row > * { flex: 1; }
-.linkbtn { min-height: 40px; padding: 6px 10px; border: 0; border-radius: 10px; background: transparent; color: var(--muted); font-weight: 600; font-size: 14px; }
-.linkbtn:hover { background: var(--block); }
+.btn:disabled { opacity: .5; cursor: default; }
+.badge { display: inline-flex; align-items: center; height: 24px; padding: 0 9px; border-radius: 7px; font-size: 12.5px; font-weight: 600; border: 1px solid var(--line-2); color: var(--muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.badge.blue { color: var(--blue); border-color: color-mix(in srgb, var(--blue) 40%, transparent); background: color-mix(in srgb, var(--blue) 10%, transparent); }
+.badge.green { color: var(--green); border-color: color-mix(in srgb, var(--green) 40%, transparent); background: color-mix(in srgb, var(--green) 10%, transparent); }
+.badge.amber { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 40%, transparent); background: color-mix(in srgb, var(--amber) 10%, transparent); }
+.badge.red { color: var(--red); border-color: color-mix(in srgb, var(--red) 40%, transparent); background: color-mix(in srgb, var(--red) 10%, transparent); }
+.badges { display: flex; flex-wrap: wrap; gap: 6px; }
+.avatar { width: 32px; height: 32px; flex: none; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 700; border: 1px solid; }
+.banner { border-radius: var(--r); padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--amber) 40%, transparent); background: color-mix(in srgb, var(--amber) 9%, transparent); }
+.lead { color: var(--muted); font-size: 14px; margin: 0 0 14px; }
+.empty { padding: 40px 16px; text-align: center; color: var(--muted); }
 
-.section-title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 18px 0 8px; }
-.card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; }
-.stack { display: grid; gap: 12px; }
-.empty { padding: 36px 8px; text-align: center; color: var(--muted); }
-.banner { border-radius: 14px; padding: 12px 14px; background: var(--warn-soft); color: var(--text); border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent); }
+/* Tabs with counts, underlined; scroll sideways when they don't fit. */
+.tabs { display: flex; gap: 24px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
+.tabs::-webkit-scrollbar { display: none; }
+.tabs button { flex: none; display: inline-flex; align-items: center; gap: 8px; min-height: 46px; padding: 0 2px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: transparent; color: var(--muted); font-weight: 500; white-space: nowrap; }
+.tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--text); }
+.tabs button.closed { color: var(--faint); }
 
-/* ---------- Schedule ---------- */
-.days { display: flex; gap: 6px; overflow-x: auto; padding: 2px 2px 10px; margin: 0 -2px; scrollbar-width: none; }
-.days::-webkit-scrollbar { display: none; }
-.days button { flex: 0 0 54px; min-height: 68px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); display: grid; place-items: center; padding: 6px 0; font-size: 13px; color: var(--muted); position: relative; }
-.days button b { font-size: 18px; color: var(--text); }
-.days button.has::after { content: ""; position: absolute; bottom: 5px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
-.days button.closed { opacity: .55; }
-.days button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); opacity: 1; }
-.days button[aria-pressed="true"] b { color: var(--accent-ink); }
-.days button[aria-pressed="true"].has::after { background: var(--accent-ink); }
-.dayhead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 6px 0 2px; flex-wrap: wrap; }
-.list { display: grid; gap: 8px; align-content: start; }
-.item { display: grid; grid-template-columns: 80px 1fr; gap: 12px; align-items: center; width: 100%; text-align: left; min-height: 64px; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--card); }
-.item time { font-variant-numeric: tabular-nums; font-weight: 600; font-size: 15px; }
-.item time span { display: block; font-weight: 400; color: var(--muted); font-size: 14px; }
-.item .who { font-weight: 600; overflow-wrap: anywhere; }
-.item .who small { display: block; font-weight: 400; color: var(--muted); font-size: 14px; }
-.item .who .asked { color: var(--warn); font-weight: 600; }
-.item.block { background: repeating-linear-gradient(-45deg, var(--block) 0 8px, var(--card) 8px 16px); }
-.item.now { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
-.item.past { opacity: .55; }
+.toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+.toolbar .grow { flex: 1; }
+.dayinfo b { display: block; font-size: 16px; }
+.dayinfo span { color: var(--muted); font-size: 13.5px; }
 
-/* ---------- Requests ---------- */
-.req { display: grid; gap: 8px; }
-.req .top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
-.req .top b { overflow-wrap: anywhere; }
-.req q { overflow-wrap: anywhere; font-size: 17px; }
-.req .note { font-size: 14px; color: var(--muted); }
-.answers { display: flex; flex-wrap: wrap; gap: 6px; }
-.answers .btn { min-height: 44px; padding: 8px 14px; flex: 1 1 auto; }
-.answers .btn.ask { background: var(--soft); border-color: transparent; }
-.tail { display: flex; flex-wrap: wrap; gap: 2px; margin: -2px -6px -6px; }
-details.later { margin-top: 18px; }
-details.later summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 600; color: var(--muted); }
+/* ---------- Tables (a panel of rows) ---------- */
+.table { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); overflow: hidden; }
+.thead, .trow { display: grid; grid-template-columns: 120px minmax(0, 1.3fr) minmax(0, 1fr) 36px; gap: 16px; align-items: center; padding: 0 16px; }
+.thead { min-height: 44px; color: var(--muted); font-size: 13px; border-bottom: 1px solid var(--line); }
+.trow { width: 100%; min-height: 60px; padding-top: 10px; padding-bottom: 10px; border: 0; border-bottom: 1px solid var(--line); background: transparent; text-align: left; }
+.trow:last-child { border-bottom: 0; }
+.trow:hover { background: var(--hover); }
+.trow.past { opacity: .5; }
+.trow.block { background: repeating-linear-gradient(-45deg, var(--panel-2) 0 8px, var(--panel) 8px 16px); }
+.c-time b { display: block; font-variant-numeric: tabular-nums; }
+.c-time small { color: var(--muted); font-variant-numeric: tabular-nums; }
+.c-who { display: flex; align-items: center; gap: 12px; }
+.c-who b, .c-who small { display: block; overflow-wrap: anywhere; }
+.c-who small { color: var(--muted); font-size: 13px; }
+.c-go { color: var(--faint); justify-self: end; }
+.tfoot { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 12px 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13.5px; }
+.tfoot b { color: var(--text); }
+
+/* Requests: one block per request inside the same panel. */
+.rq { display: grid; gap: 10px; padding: 16px; border-bottom: 1px solid var(--line); }
+.rq:last-child { border-bottom: 0; }
+.rq .head { display: flex; align-items: center; gap: 12px; }
+.rq .head > div { flex: 1; }
+.rq .head b { display: block; overflow-wrap: anywhere; }
+.rq .head small { color: var(--muted); font-size: 13px; }
+.rq q { display: block; font-size: 15.5px; overflow-wrap: anywhere; quotes: "\201C" "\201D"; }
+.rq .note { color: var(--muted); font-size: 13.5px; overflow-wrap: anywhere; }
+.answers { display: flex; flex-wrap: wrap; gap: 8px; }
+.tail { display: flex; flex-wrap: wrap; gap: 2px 4px; margin: -4px -8px -6px; }
+.tail .btn { min-height: 36px; font-size: 13.5px; }
 
 /* ---------- Forms ---------- */
-form { display: grid; gap: 14px; }
-label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; font-weight: 600; font-size: 15px; }
-input[type=text], input[type=number], input[type=time], select, textarea { min-height: 48px; width: 100%; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); font-weight: 400; font-size: 16px; }
+.panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.panel { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); padding: 18px; display: grid; gap: 14px; }
+.panel.wide { grid-column: 1 / -1; }
+.panel > .hint { margin-top: -8px; } /* a hint under a field sits close to it */
+.step .hint { margin-top: 2px; }
+form { display: grid; gap: 16px; }
+label { display: grid; gap: 6px; font-weight: 600; font-size: 14px; }
+input[type=text], input[type=number], input[type=time], select, textarea { width: 100%; min-height: 44px; padding: 9px 12px; border-radius: var(--r); border: 1px solid var(--line-2); background: var(--bg); font-weight: 400; font-size: 16px; }
+input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); }
+input[type=time]::-webkit-calendar-picker-indicator { filter: invert(.8); }
 textarea { resize: vertical; }
-.hint { font-weight: 400; color: var(--muted); font-size: 14px; }
-.check { display: flex; align-items: center; gap: 10px; font-weight: 400; min-height: 44px; }
-.check input { width: 22px; height: 22px; accent-color: var(--accent); flex: none; }
-.check:has(input:disabled) { color: var(--muted); }
-
-.chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.chips button { min-height: 44px; min-width: 56px; padding: 0 14px; border-radius: 22px; border: 1px solid var(--line); background: var(--card); font-size: 15px; font-variant-numeric: tabular-nums; }
+.hint { font-weight: 400; color: var(--muted); font-size: 13.5px; }
+.check { display: flex; align-items: center; gap: 10px; font-weight: 400; min-height: 40px; }
+.check input { width: 20px; height: 20px; accent-color: var(--accent); flex: none; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chips button { min-height: 38px; padding: 0 14px; border-radius: 19px; border: 1px solid var(--line-2); background: var(--bg); font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chips button:hover { background: var(--hover); }
 .chips button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
-.chips.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); max-height: 232px; overflow-y: auto; }
-.chips.grid button { border-radius: 10px; }
+.chips.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); max-height: 236px; overflow-y: auto; }
+.chips.grid button { border-radius: var(--r); }
 .chips.grid > span { grid-column: 1 / -1; }
-body.unsaved main { padding-bottom: calc(170px + env(safe-area-inset-bottom)); } /* room above the save bar */
 .span { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 8px; align-items: center; }
-.span input::-webkit-calendar-picker-indicator { display: none; } /* room for "10:00 AM" at 360px; tapping still opens the picker */
+.span input { padding-left: 10px; padding-right: 10px; }
+/* Narrow screens: the clock icon would push "09:00 PM" out of its box; a tap still opens the picker. */
+@media (max-width: 520px) { input[type=time]::-webkit-calendar-picker-indicator { display: none; } }
 .perday { display: grid; gap: 8px; }
-.perday .d { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 8px; align-items: center; font-weight: 600; }
+.perday .d { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 8px; align-items: center; font-weight: 600; }
+.step { display: flex; gap: 12px; align-items: flex-start; }
+.step .n { flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; font-weight: 700; font-size: 13px; }
 
-.savebar { position: fixed; left: 0; right: 0; bottom: calc(66px + env(safe-area-inset-bottom)); z-index: 9; padding: 10px 16px; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(6px); border-top: 1px solid var(--line); }
-.savebar .in { max-width: 608px; margin: 0 auto; display: flex; gap: 8px; align-items: center; }
-.savebar .in span { flex: 1; font-weight: 600; }
+.savebar { position: sticky; bottom: 0; z-index: 6; margin: 16px -28px -40px; padding: 12px 28px calc(12px + env(safe-area-inset-bottom)); background: color-mix(in srgb, var(--bg) 94%, transparent); backdrop-filter: blur(8px); border-top: 1px solid var(--line); display: flex; gap: 8px; align-items: center; }
+.savebar span { flex: 1; font-weight: 600; }
 
-dialog { width: 100%; max-width: 640px; margin: auto auto 0; border: 0; border-radius: 20px 20px 0 0; padding: 20px 16px calc(20px + env(safe-area-inset-bottom)); background: var(--bg); color: var(--text); max-height: 92vh; overflow-y: auto; }
-dialog::backdrop { background: rgb(0 0 0 / .4); }
-dialog .head { display: flex; justify-content: space-between; align-items: start; gap: 8px; margin-bottom: 14px; }
-dialog .x { min-width: 44px; min-height: 44px; border: 0; background: transparent; font-size: 26px; line-height: 1; color: var(--muted); }
+/* ---------- Sheets and toast ---------- */
+dialog { width: calc(100% - 32px); max-width: 520px; border: 1px solid var(--line-2); border-radius: 14px; padding: 20px; background: var(--panel); color: var(--text); max-height: 88vh; overflow-y: auto; }
+dialog::backdrop { background: rgb(0 0 0 / .6); }
+dialog .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 16px; }
+dialog .head > div { flex: 1; }
+dialog .stack { display: grid; gap: 14px; }
+dialog h3 { margin-bottom: 8px; }
+#toast { position: fixed; left: 16px; right: 16px; bottom: 24px; max-width: 520px; margin: 0 auto; z-index: 20; display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 16px; min-height: 52px; border-radius: 12px; background: var(--text); color: var(--bg); box-shadow: 0 10px 30px rgb(0 0 0 / .5); font-weight: 500; }
+#toast span { flex: 1; overflow-wrap: anywhere; }
+#toast button { min-height: 36px; padding: 0 14px; border: 0; border-radius: 8px; background: var(--bg); color: var(--text); font-weight: 700; }
 
-#toast { position: fixed; left: 16px; right: 16px; bottom: calc(80px + env(safe-area-inset-bottom)); max-width: 608px; margin: 0 auto; z-index: 20; display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 16px; min-height: 56px; border-radius: 14px; background: var(--text); color: var(--bg); box-shadow: 0 6px 24px rgb(0 0 0 / .25); }
-#toast span { flex: 1; }
-#toast button { min-height: 44px; padding: 0 16px; border: 0; border-radius: 10px; background: var(--bg); color: var(--text); font-weight: 700; }
+.signin { max-width: 420px; margin: 18vh auto 0; padding: 0 16px; text-align: center; display: grid; gap: 14px; }
+.err { color: var(--red); }
 
-.signin { margin-top: 18vh; text-align: center; display: grid; gap: 12px; }
-.err { color: var(--danger); }
-.step { display: flex; gap: 12px; align-items: baseline; }
-.step .n { flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; font-weight: 700; font-size: 14px; }
+/* ---------- Bottom tabs (phones only) ---------- */
+.bottomnav { display: none; }
 
-/* ---------- Inside Telegram only (html.tg, set by the Telegram block in the script) ----------
-   Telegram's own theme colours (it keeps the --tg-theme-* variables current), its safe
-   areas, and no web sign-in. A normal browser never gets the class. */
-html:not(.tg) .tg-only, html.tg .web-only, html.tg #logout { display: none !important; } /* beats the link's inline display */
+@media (max-width: 860px) {
+  .shell { grid-template-columns: minmax(0, 1fr); }
+  .side { display: none; }
+  .top { padding: 10px 16px; min-height: 58px; }
+  .top .title h1 { font-size: 19px; }
+  .mbrand { display: grid; }
+  .content { padding: 16px 16px calc(96px + env(safe-area-inset-bottom)); }
+  .panels { grid-template-columns: minmax(0, 1fr); }
+  .toolbar .dayinfo { flex-basis: 100%; }
+  .toolbar .grow { display: none; }
+  .toolbar .btn { flex: 1; }
+  .bottomnav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); background: var(--panel); border-top: 1px solid var(--line); }
+  .bottomnav button { min-height: 54px; display: grid; justify-items: center; align-content: center; gap: 3px; border: 0; border-radius: var(--r); background: transparent; color: var(--muted); font-size: 12.5px; font-weight: 600; position: relative; }
+  .bottomnav button[aria-selected="true"] { color: var(--text); background: var(--panel-2); }
+  .bottomnav .count { position: absolute; top: 4px; left: calc(50% + 6px); min-width: 20px; height: 18px; padding: 0 5px; font-size: 11px; }
+  .savebar { margin: 16px -16px 0; padding: 12px 16px; bottom: calc(66px + env(safe-area-inset-bottom)); }
+  #toast { bottom: calc(80px + env(safe-area-inset-bottom)); }
+  dialog { width: 100%; max-width: none; margin: auto 0 0; border-radius: 16px 16px 0 0; padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
+  /* Schedule rows: time | who | chevron, with the status under the name. */
+  .thead { display: none; }
+  .trow { grid-template-columns: 70px minmax(0, 1fr) 16px; grid-template-areas: "time who go" "time status go"; gap: 4px 12px; }
+  .c-time { grid-area: time; align-self: start; }
+  .c-who { grid-area: who; }
+  .c-status { grid-area: status; padding-left: 44px; }
+  .c-status:empty { display: none; }
+  .c-go { grid-area: go; }
+}
+@media (max-width: 380px) {
+  .perday .d { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .c-status { padding-left: 0; }
+  .c-who .avatar { display: none; }
+}
+
+/* ---------- Inside Telegram (html.tg): its safe areas, no web sign-in. ---------- */
+html:not(.tg) .tg-only, html.tg .web-only, html.tg #logout, html.tg #logout2 { display: none !important; }
 html.tg {
-  --bg: var(--tg-theme-secondary-bg-color, var(--tg-theme-bg-color));
-  --card: var(--tg-theme-section-bg-color, var(--tg-theme-bg-color));
-  --raised: var(--card);
-  --text: var(--tg-theme-text-color);
-  /* Telegram's hint colour is too faint for body text, so it is pulled towards the text colour. */
-  --muted: color-mix(in srgb, var(--tg-theme-hint-color) 70%, var(--tg-theme-text-color));
-  --line: var(--tg-theme-section-separator-color, color-mix(in srgb, var(--tg-theme-hint-color) 35%, transparent));
-  --accent: var(--tg-theme-button-color);
-  --accent-ink: var(--tg-theme-button-text-color);
-  --danger: var(--tg-theme-destructive-text-color, #e53935);
-  --soft: color-mix(in srgb, var(--accent) 16%, var(--card));
-  --block: color-mix(in srgb, var(--tg-theme-hint-color) 16%, var(--bg));
-  /* Device insets plus Telegram's own controls (fullscreen), both 0 when Telegram doesn't set them. */
   --tg-top: calc(var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px));
   --tg-bottom: calc(var(--tg-safe-area-inset-bottom, 0px) + var(--tg-content-safe-area-inset-bottom, 0px));
-  --tg-left: calc(var(--tg-safe-area-inset-left, 0px) + var(--tg-content-safe-area-inset-left, 0px));
-  --tg-right: calc(var(--tg-safe-area-inset-right, 0px) + var(--tg-content-safe-area-inset-right, 0px));
 }
-html.tg body { padding: var(--tg-top) var(--tg-right) 0 var(--tg-left); }
-html.tg .tabbar { padding-bottom: calc(6px + var(--tg-bottom)); }
-html.tg .savebar { bottom: calc(66px + var(--tg-bottom)); }
-html.tg main { padding-bottom: calc(96px + var(--tg-bottom)); }
-html.tg dialog { padding-bottom: calc(20px + var(--tg-bottom)); }
-html.tg #toast { bottom: calc(80px + var(--tg-bottom)); }
+html.tg body { padding-top: var(--tg-top); }
+html.tg .top { top: var(--tg-top); }
+@media (max-width: 860px) {
+  html.tg .bottomnav { padding-bottom: calc(6px + var(--tg-bottom)); }
+  html.tg .content { padding-bottom: calc(96px + var(--tg-bottom)); }
+  html.tg .savebar { bottom: calc(66px + var(--tg-bottom)); }
+  html.tg #toast { bottom: calc(80px + var(--tg-bottom)); }
+  html.tg dialog { padding-bottom: calc(20px + var(--tg-bottom)); }
+}
 </style>
 </head>
 <body>
-<div class="wrap">
-  <section id="signin" class="signin" hidden>
-    <h1>Booked</h1>
-    <p id="signin-err" class="err" hidden></p>
-    <p class="web-only" id="signin-help">Sign in with the Telegram account your business uses. The Booked bot sends you a link; tap it and you're in.</p>
-    <a id="tg-signin" class="btn primary full web-only" href="https://t.me/bookedhelperbot?start=admin" style="display:grid;place-items:center;text-decoration:none">Sign in with Telegram</a>
-    <p class="web-only"><small class="muted">Or send <b>/admin</b> to the bot yourself. The link works once, for 10 minutes.</small></p>
-    <button type="button" class="btn primary full" id="retry" hidden>Try again</button>
-  </section>
-  <script>
-    // The bot's name comes from the server, so a renamed bot still gets the right link.
-    fetch('/api/bot').then(r => r.json()).then(j => { document.getElementById('tg-signin').href = `https://t.me/${j.bot}?start=admin` }).catch(() => {})
-  </script>
+<section id="signin" class="signin" hidden>
+  <div class="logo" style="margin:0 auto">B</div>
+  <h1>Booked</h1>
+  <p id="signin-err" class="err" hidden></p>
+  <p class="web-only muted">Sign in with the Telegram account your business uses. The Booked bot sends you a link; tap it and you're in.</p>
+  <a id="tg-signin" class="btn primary full web-only" href="https://t.me/bookedhelperbot?start=admin" style="text-decoration:none">Sign in with Telegram</a>
+  <p class="web-only"><small class="muted">Or send <b>/admin</b> to the bot yourself. The link works once, for 10 minutes.</small></p>
+  <button type="button" class="btn primary full" id="retry" hidden>Try again</button>
+</section>
+<script>
+  // The bot's name comes from the server, so a renamed bot still gets the right link.
+  fetch('/api/bot').then(r => r.json()).then(j => { document.getElementById('tg-signin').href = `https://t.me/${j.bot}?start=admin` }).catch(() => {})
+</script>
 
-  <div id="app" hidden>
-    <header><small>Booked</small><h1 id="biz"></h1></header>
+<div id="app" class="shell" hidden>
+  <aside class="side">
+    <div class="brand"><div class="logo">B</div><div style="flex:1"><b>Booked</b><small id="biz"></small></div></div>
+    <div class="navlabel">Today</div>
+    <button class="nav" data-tab="schedule"><svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="16" rx="2"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/></svg><span>Schedule</span><span class="count" id="n-sched"></span></button>
+    <button class="nav" data-tab="requests"><svg viewBox="0 0 24 24"><path d="M4 13.5V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v7.5M4 13.5V18a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4.5M4 13.5h4.5l1.5 2.5h4l1.5-2.5H20"/></svg><span>Requests</span><span class="count red" id="n-req" hidden></span></button>
+    <div class="navlabel">Business</div>
+    <button class="nav" data-tab="settings"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span>Hours &amp; prices</span></button>
+    <div class="navlabel">System</div>
+    <a class="nav" href="/privacy" target="_blank"><svg viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6z"/></svg><span>Privacy policy</span></a>
+    <div class="me"><div class="avatar" id="me-av"></div><div><b id="me-name"></b><small id="me-sub"></small></div>
+      <button class="iconbtn" id="logout" title="Sign out" aria-label="Sign out"><svg viewBox="0 0 24 24"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h10"/></svg></button></div>
+  </aside>
 
-    <!-- A new business: what Booked can't guess, before anything else. -->
-    <section id="setup" hidden>
-      <div class="stack">
-        <p class="banner"><b>Set up Booked first.</b> Booked can't guess your hours, how long an appointment takes or your prices. Your glasses start once this is saved.</p>
+  <div class="main">
+    <header class="top">
+      <div class="logo mbrand" style="width:34px;height:34px;font-size:15px">B</div>
+      <div class="title"><h1 id="title">Schedule</h1><span class="status" id="status"></span></div>
+      <button class="iconbtn" id="refresh" title="Refresh" aria-label="Refresh"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.5-4.5L4 8M4 4v4h4M4 13a8 8 0 0 0 14.5 4.5L20 16M20 20v-4h-4"/></svg></button>
+    </header>
+
+    <div class="content">
+      <!-- A new business: what Booked can't guess, before anything else. -->
+      <section id="setup" hidden>
         <form id="setupform">
-          <div class="card stack">
-            <div class="step"><span class="n">1</span><div><h3>When are you open?</h3><p class="hint">Pick the closest, then adjust.</p></div></div>
-            <div class="chips" id="presets">
-              <button type="button" data-days="1,2,3,4,5" data-open="540" data-close="1080">Mon–Fri 9–6</button>
-              <button type="button" data-days="1,2,3,4,5,6" data-open="540" data-close="1140">Mon–Sat 9–7</button>
-              <button type="button" data-days="0,1,2,3,4,5,6" data-open="600" data-close="1200">Every day 10–8</button>
+          <p class="banner"><b>Set up Booked first.</b> Booked can't guess your hours, how long an appointment takes or your prices. Your glasses start once this is saved.</p>
+          <div class="panels">
+            <div class="panel wide">
+              <div class="step"><span class="n">1</span><div><h3>When are you open?</h3><p class="hint">Pick the closest, then adjust.</p></div></div>
+              <div class="chips" id="presets">
+                <button type="button" data-days="1,2,3,4,5" data-open="540" data-close="1080">Mon–Fri 9–6</button>
+                <button type="button" data-days="1,2,3,4,5,6" data-open="540" data-close="1140">Mon–Sat 9–7</button>
+                <button type="button" data-days="0,1,2,3,4,5,6" data-open="600" data-close="1200">Every day 10–8</button>
+              </div>
+              <div class="hours"></div>
             </div>
-            <div class="hours"></div>
+            <div class="panel">
+              <div class="step"><span class="n">2</span><div><h3>How long is an appointment?</h3><p class="hint">The time Booked offers each customer.</p></div></div>
+              <div class="length"></div>
+            </div>
+            <div class="panel">
+              <div class="step"><span class="n">3</span><div><h3>Prices &amp; info</h3><p class="hint">Optional. Sent word for word when you tap "Send prices &amp; info".</p></div></div>
+              <textarea name="info" maxlength="600" rows="3" placeholder="Haircut $30 · Fade $35 · Beard trim $15. 12 Main St."></textarea>
+            </div>
+            <div class="panel wide">
+              <label>Business name <input type="text" name="bizname" maxlength="60" required autocomplete="organization"></label>
+              <button class="btn primary full">Save and start Booked</button>
+            </div>
           </div>
-          <div class="card stack">
-            <div class="step"><span class="n">2</span><div><h3>How long is an appointment?</h3><p class="hint">The time Booked offers per customer.</p></div></div>
-            <div class="length"></div>
-          </div>
-          <div class="card stack">
-            <div class="step"><span class="n">3</span><div><h3>Prices &amp; info</h3><p class="hint">Optional. Sent word for word when you tap "Send prices &amp; info" on a question.</p></div></div>
-            <textarea name="info" maxlength="600" rows="3" placeholder="Haircut $30 · Fade $35 · Beard trim $15. 12 Main St."></textarea>
-          </div>
-          <label>Business name <input type="text" name="bizname" maxlength="60" required autocomplete="organization"></label>
-          <button class="btn primary full">Save and start Booked</button>
         </form>
-      </div>
-    </section>
+      </section>
 
-    <main id="tabs-main">
-      <section id="schedule">
-        <div class="days" id="days"></div>
-        <div class="dayhead"><h2 id="dayname"></h2><span class="muted" id="dayhours"></span></div>
-        <div class="row">
-          <button class="btn primary" id="add">Add booking</button>
+      <section id="schedule" hidden>
+        <div class="tabs" id="days" role="tablist" aria-label="Days"></div>
+        <div class="toolbar">
+          <div class="dayinfo"><b id="dayname"></b><span id="dayhours"></span></div>
+          <div class="grow"></div>
           <button class="btn" id="block">Block time</button>
+          <button class="btn primary" id="add">Add booking</button>
         </div>
-        <div class="list" id="list"></div>
+        <div class="table">
+          <div class="thead"><span>Time</span><span>Customer</span><span>Status</span><span></span></div>
+          <div id="list"></div>
+          <div class="tfoot" id="dayfoot"></div>
+        </div>
       </section>
 
       <section id="requests" hidden>
-        <p class="muted small" style="margin-bottom:12px">Answer here or on your glasses. Every reply waits 5 seconds so you can undo it.</p>
-        <div class="list" id="reqs"></div>
-        <details class="later" id="laterbox" hidden><summary id="latersum"></summary><div class="list" id="later"></div></details>
+        <div class="tabs" id="reqtabs" role="tablist">
+          <button data-view="now" aria-selected="true">Waiting <span class="count" id="n-now"></span></button>
+          <button data-view="later" aria-selected="false">Later <span class="count" id="n-later"></span></button>
+        </div>
+        <p class="lead">Answer here or on your glasses. Every reply waits 5 seconds so you can undo it.</p>
+        <div class="table" id="reqs"></div>
       </section>
 
       <section id="settings" hidden>
         <form id="form">
-          <div class="card stack">
-            <h3>Business</h3>
-            <label>Name <input type="text" name="bizname" maxlength="60" required autocomplete="organization"></label>
+          <div class="panels">
+            <div class="panel wide"><h3>Opening hours</h3><div class="hours"></div></div>
+            <div class="panel"><h3>Appointment length</h3><div class="length"></div></div>
+            <div class="panel"><h3>Business</h3><label>Name <input type="text" name="bizname" maxlength="60" required autocomplete="organization"></label></div>
+            <div class="panel wide"><h3>Prices &amp; info</h3>
+              <textarea name="info" maxlength="600" rows="3" placeholder="Haircut $30 · Fade $35 · Beard trim $15. 12 Main St."></textarea>
+              <p class="hint">Sent word for word when you tap "Send prices &amp; info" on a question.</p></div>
           </div>
-          <div class="card stack">
-            <h3>Opening hours</h3>
-            <div class="hours"></div>
-          </div>
-          <div class="card stack">
-            <h3>Appointment length</h3>
-            <div class="length"></div>
-          </div>
-          <div class="card stack">
-            <h3>Prices &amp; info</h3>
-            <textarea name="info" maxlength="600" rows="4" placeholder="Haircut $30 · Fade $35 · Beard trim $15. 12 Main St."></textarea>
-            <p class="hint">Sent word for word when you tap "Send prices &amp; info" on a question.</p>
-          </div>
-          <button class="btn full" type="button" id="logout">Sign out</button>
-          <a href="/privacy" target="_blank" style="color:var(--muted);text-align:center;padding:12px">Privacy policy</a>
+          <button class="btn full web-only" type="button" id="logout2" style="max-width:240px">Sign out</button>
+          <div class="savebar" id="savebar" hidden><span>Unsaved changes</span>
+            <button type="button" class="btn" id="discard">Discard</button><button type="button" class="btn primary" id="save">Save changes</button></div>
         </form>
       </section>
-    </main>
-
-    <div class="savebar" id="savebar" hidden><div class="in"><span>Unsaved changes</span>
-      <button type="button" class="btn" id="discard">Discard</button><button type="button" class="btn primary" id="save">Save</button></div></div>
-
-    <nav class="tabbar" id="tabbar">
-      <div class="tabs" role="tablist">
-        <button role="tab" data-tab="schedule" aria-selected="true">Schedule</button>
-        <button role="tab" data-tab="requests" aria-selected="false">Requests<span class="count" id="count" hidden></span></button>
-        <button role="tab" data-tab="settings" aria-selected="false">Settings</button>
-      </div>
-    </nav>
+    </div>
   </div>
+
+  <nav class="bottomnav" id="tabbar">
+    <button data-tab="schedule"><svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="16" rx="2"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/></svg>Schedule</button>
+    <button data-tab="requests"><svg viewBox="0 0 24 24"><path d="M4 13.5V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v7.5M4 13.5V18a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4.5M4 13.5h4.5l1.5 2.5h4l1.5-2.5H20"/></svg>Requests<span class="count red" id="n-req2" hidden></span></button>
+    <button data-tab="settings"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>Hours &amp; prices</button>
+  </nav>
 </div>
 
 <dialog id="sheet"></dialog>
@@ -280,11 +362,16 @@ let SID = sessionStorage.getItem('booked_sid') || '' // Mini App session (cookie
 const WEEK = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const ORDER = [1, 2, 3, 4, 5, 6, 0] // days listed Monday first
 const LENGTHS = [15, 30, 45, 60, 90]
+const TITLES = { schedule: 'Schedule', requests: 'Requests', settings: 'Hours & prices' }
 let S = null // state from the server
 let day = 0 // index into S.days
+let tab = 'schedule'
+let reqView = 'now' // requests: waiting now, or later (snoozed and too old)
 let dirty = false // settings edited but not saved: a reload or tab switch keeps them
 const $ = s => document.querySelector(s)
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
+const CHEVRON = '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>'
+const X = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>'
 
 const fmt = (t, o) => new Intl.DateTimeFormat('en-US', { timeZone: S.tz, ...o }).format(t)
 const hm = t => fmt(t, { hour: 'numeric', minute: '2-digit' })
@@ -293,6 +380,14 @@ const mm = m => `${(Math.floor(m / 60) + 11) % 12 + 1}:${String(m % 60).padStart
 const toInput = m => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`
 const fromInput = v => (v ? Number(v.slice(0, 2)) * 60 + Number(v.slice(3, 5)) : NaN)
 const len = a => Math.round((a.end - a.start) / 60000)
+
+// A letter in a ring, its colour fixed per name, as in the console's player list.
+const HUES = ['#6ea8fe', '#f87171', '#f0b450', '#34c38f', '#c084fc', '#22d3ee']
+function avatar(name) {
+  const n = String(name || '?')
+  const c = HUES[[...n].reduce((h, ch) => h + ch.codePointAt(0), 0) % HUES.length]
+  return `<span class="avatar" style="color:${c};border-color:color-mix(in srgb, ${c} 45%, transparent);background:color-mix(in srgb, ${c} 12%, transparent)">${esc([...n.trim()][0]?.toUpperCase() ?? '?')}</span>`
+}
 
 async function api(path, body) {
   const headers = { 'Content-Type': 'application/json', ...(SID ? { 'X-Booked-Session': SID } : {}) }
@@ -316,16 +411,37 @@ async function load() {
   S = await api('/api/admin/state')
   $('#signin').hidden = true
   $('#app').hidden = false
-  $('#biz').textContent = S.name
-  // A new business sees only the setup until it's saved.
-  $('#setup').hidden = !S.setupNeeded
-  $('#tabs-main').hidden = $('#tabbar').hidden = !!S.setupNeeded
-  if (S.setupNeeded) return renderSetup()
+  $('#biz').textContent = $('#me-name').textContent = S.name
+  $('#me-av').outerHTML = avatar(S.name).replace('class="avatar"', 'class="avatar" id="me-av"')
+  $('#me-sub').textContent = TG ? 'In Telegram' : 'Signed in with Telegram'
+  const st = $('#status')
+  st.className = `status ${S.setupNeeded ? 'warn' : S.glasses ? 'ok' : ''}`
+  st.textContent = S.setupNeeded ? 'Setup needed' : S.glasses ? 'Glasses linked' : 'No glasses linked'
+  for (const n of document.querySelectorAll('.nav[data-tab], .bottomnav button')) n.disabled = !!S.setupNeeded
+  $('#tabbar').hidden = !!S.setupNeeded // nothing to switch to until the setup is saved
+  if (S.setupNeeded) return renderSetup(), showTab('setup')
+  if (tab === 'setup') tab = 'schedule'
   renderDays()
   renderDay()
   renderReqs()
   if (!dirty) renderSettings()
+  showTab(tab)
 }
+
+function showTab(t) {
+  tab = t
+  for (const id of ['setup', 'schedule', 'requests', 'settings']) $('#' + id).hidden = id !== t
+  for (const n of document.querySelectorAll('[data-tab]')) {
+    n.setAttribute(n.closest('.bottomnav') ? 'aria-selected' : 'aria-current', n.dataset.tab === t ? (n.closest('.bottomnav') ? 'true' : 'page') : 'false')
+  }
+  $('#title').textContent = t === 'setup' ? 'Welcome' : TITLES[t]
+  $('#savebar').hidden = !(dirty && t === 'settings')
+}
+for (const n of document.querySelectorAll('[data-tab]')) n.addEventListener('click', () => {
+  showTab(n.dataset.tab)
+  scrollTo(0, 0)
+})
+$('#refresh').onclick = () => load().then(() => toast('Up to date')).catch(e => toast(e.message))
 
 // ---------- Hours and length: shared by the setup and Settings ----------
 
@@ -401,11 +517,11 @@ async function saveSettings(form, btn) {
   btn.disabled = true
   try {
     const r = await api('/api/admin/settings', { name: form.bizname.value, slotMin: readLength(form.querySelector('.length')), info: form.info.value, week: readHours(form.querySelector('.hours')) })
+    const wasSetup = S.setupNeeded
     dirty = false
     $('#savebar').hidden = true
-    document.body.classList.remove('unsaved')
     tgUi?.haptic('success')
-    toast(S.setupNeeded ? 'Saved. Your glasses are ready.' : r.toast)
+    toast(wasSetup ? 'Saved. Your glasses are ready.' : r.toast)
     await load()
   } catch (err) {
     tgUi?.haptic('error')
@@ -439,11 +555,15 @@ $('#setupform').addEventListener('submit', e => {
 // ---------- Schedule ----------
 
 const onDay = i => S.appts.filter(a => a.start < S.days[i + 1].t && a.end > S.days[i].t)
+const people = i => onDay(i).filter(a => !a.block)
 
 function renderDays() {
-  $('#days').innerHTML = S.days.slice(0, 14).map((d, i) =>
-    `<button data-i="${i}" aria-pressed="${i === day}" class="${onDay(i).some(a => !a.block) ? 'has' : ''} ${S.week[d.wd] ? '' : 'closed'}" aria-label="${esc(dayLong(d.t))}${S.week[d.wd] ? '' : ', closed'}">
-      ${i === 0 ? 'Today' : WEEK[d.wd]}<b>${fmt(d.t, { day: 'numeric' })}</b></button>`).join('')
+  $('#days').innerHTML = S.days.slice(0, 14).map((d, i) => {
+    const n = people(i).length
+    const label = i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : `${WEEK[d.wd]} ${fmt(d.t, { day: 'numeric' })}`
+    return `<button role="tab" data-i="${i}" aria-selected="${i === day}" class="${S.week[d.wd] ? '' : 'closed'}" aria-label="${esc(dayLong(d.t))}">${label}${n ? ` <span class="count">${n}</span>` : ''}</button>`
+  }).join('')
+  $('#n-sched').textContent = people(0).filter(a => a.end > S.now).length
 }
 
 function renderDay() {
@@ -455,14 +575,23 @@ function renderDay() {
   $('#list').innerHTML = items.length
     ? items.map(a => {
         const now = a.start <= S.now && a.end > S.now
-        const how = a.block ? 'Blocked' : a.chat ? `${len(a)} min · Telegram` : `${len(a)} min · added by you`
-        return `<button class="item ${a.block ? 'block' : ''} ${now ? 'now' : ''} ${a.end < S.now ? 'past' : ''}" data-id="${esc(a.id)}">
-        <time>${len(a) >= 1380 ? 'All day' : `${hm(a.start)}<span>${hm(a.end)}</span>`}</time>
-        <span class="who">${esc(a.name)}<small>${now ? 'Now · ' : ''}${how}</small>${a.asked ? `<small class="asked">Asked to move to ${esc(hm(a.asked))} · waiting</small>` : ''}</span>
-      </button>`
+        const how = a.block ? 'Blocked time' : `${len(a)} min · ${a.chat ? 'Telegram' : 'added by you'}`
+        const badges = [
+          now ? '<span class="badge green">Now</span>' : '',
+          a.asked ? `<span class="badge amber">Asked to move to ${esc(hm(a.asked))}</span>` : '',
+          !a.block && a.chat && a.reach === 'old' ? '<span class="badge">No message in 24 h</span>' : '',
+        ].join('')
+        return `<button class="trow ${a.block ? 'block' : ''} ${a.end < S.now ? 'past' : ''}" data-id="${esc(a.id)}">
+          <span class="c-time">${len(a) >= 1380 ? '<b>All day</b>' : `<b>${hm(a.start)}</b><small>${hm(a.end)}</small>`}</span>
+          <span class="c-who">${a.block ? '' : avatar(a.name)}<span><b>${esc(a.name)}</b><small>${how}</small></span></span>
+          <span class="c-status badges">${badges}</span>
+          <span class="c-go">${CHEVRON}</span>
+        </button>`
       }).join('')
     : `<p class="empty">${h ? 'Nothing booked yet.' : 'Closed. Nothing booked.'}</p>`
-  document.querySelectorAll('#days button')[day]?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  const n = people(day).length
+  $('#dayfoot').innerHTML = `<span><b>${n}</b> booking${n === 1 ? '' : 's'}</span><span>${h ? `Open <b>${mm(h.open)} – ${mm(h.close)}</b>` : 'Closed'}</span><span>Appointments <b>${S.slotMin} min</b></span>`
+  document.querySelector(`#days button[data-i="${day}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
 
 function pickDay(i) {
@@ -476,7 +605,7 @@ $('#days').addEventListener('click', e => {
   if (b) pickDay(Number(b.dataset.i))
 })
 $('#list').addEventListener('click', e => {
-  const b = e.target.closest('.item')
+  const b = e.target.closest('.trow')
   if (b) openAppt(S.appts.find(a => a.id === b.dataset.id))
 })
 
@@ -498,8 +627,8 @@ let sheetBack = null // what Back does in a sheet opened from another one; null 
 function openSheet(title, sub, body) {
   sheetBack = null
   tgUi?.sheetOpened()
-  sheet.innerHTML = `<div class="head"><div><h2>${esc(title)}</h2>${sub ? `<div class="muted">${esc(sub)}</div>` : ''}</div>
-    <button class="x" aria-label="Close" data-close>&times;</button></div><div class="stack">${body}</div>`
+  sheet.innerHTML = `<div class="head"><div><h2>${esc(title)}</h2>${sub ? `<div class="muted" style="font-size:14px">${esc(sub)}</div>` : ''}</div>
+    <button class="iconbtn" aria-label="Close" data-close>${X}</button></div><div class="stack">${body}</div>`
   sheet.querySelector('[data-close]').onclick = () => sheet.close()
   if (!sheet.open) sheet.showModal()
 }
@@ -519,7 +648,7 @@ function picker(root, opts) {
     const { slots } = await api(`/api/admin/slots?day=${S.days[sel.value].t}&len=${length}${opts.skip ? `&skip=${encodeURIComponent(opts.skip)}` : ''}`)
     const t0 = S.days[sel.value].t
     const own = opts.own ? opts.own() : NaN
-    const free = slots.filter(m => !(t0 + m * 60000 === own)) // never the booking's own time
+    const free = slots.filter(m => t0 + m * 60000 !== own) // never the booking's own time
     chips.innerHTML = free.length
       ? free.map(m => `<button type="button" data-m="${m}" aria-pressed="${fromInput(time.value) === m}">${mm(m)}</button>`).join('')
       : '<span class="muted">No free times that day. Pick a time below.</span>'
@@ -651,7 +780,7 @@ $('#block').onclick = () => {
     <label>Label <input type="text" name="name" maxlength="60" placeholder="Break" autocomplete="off"></label>
     ${daySelect()}
     <label class="check"><input type="checkbox" name="all"> Whole day</label>
-    <div class="row" id="span"><label>From <input type="time" name="from" step="300" value="${toInput(h ? 12 * 60 : 9 * 60)}"></label>
+    <div class="span" id="span"><label>From <input type="time" name="from" step="300" value="${toInput(h ? 12 * 60 : 9 * 60)}"></label><span></span>
       <label>To <input type="time" name="to" step="300" value="${toInput(h ? 13 * 60 : 10 * 60)}"></label></div>
     <button class="btn primary full" id="go">Block</button>`)
   const all = sheet.querySelector('[name=all]')
@@ -672,20 +801,22 @@ const ago = t => {
   return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`
 }
 const TAIL = ['busy', 'later', 'skip'] // the rows every card ends with, shown small
+const INTENT = { book: ['Wants to book', 'blue'], move: ['Wants to move', 'blue'], cancel: ['Wants to cancel', 'red'], other: ['Message', ''] }
 
 // The same options as the glasses card, through the same server path: the answers as buttons,
-// then Busy, Remind me and Clear on one line.
-function reqCard(r) {
+// then Busy, Remind me and Clear on one small line.
+function reqRow(r) {
   const answers = r.options.filter(o => !TAIL.includes(o.id))
   const tail = r.options.filter(o => TAIL.includes(o.id))
-  return `<div class="card req">
-    <div class="top"><b>${esc(r.name)}</b><span class="muted small">${ago(r.at)}</span></div>
+  const [what, tone] = INTENT[r.intent] ?? INTENT.other
+  return `<div class="rq">
+    <div class="head">${avatar(r.name)}<div><b>${esc(r.name)}</b><small>${ago(r.at)}</small></div><span class="badge ${tone}">${what}</span></div>
     <q dir="auto">${esc(r.full)}</q>
     ${r.gist && r.gist !== r.full ? `<span class="note">${esc(r.gist)}</span>` : ''}
     ${r.note ? `<span class="note">${esc(r.note)}</span>` : ''}
     ${r.snooze ? `<span class="note">Back on your glasses at ${esc(hm(r.snooze))}</span>` : ''}
-    ${answers.length ? `<div class="answers">${answers.map(o => `<button class="btn ${o.id.startsWith('ask:') ? 'ask' : ''}" data-id="${esc(r.id)}" data-opt="${esc(o.id)}">${esc(o.label)}</button>`).join('')}</div>` : ''}
-    <div class="tail">${tail.map(o => `<button class="linkbtn" data-id="${esc(r.id)}" data-opt="${esc(o.id)}">${esc(o.label)}</button>`).join('')}</div>
+    ${answers.length ? `<div class="answers">${answers.map(o => `<button class="btn ${o.id.startsWith('ask:') ? 'soft' : o.id === 'more' ? '' : 'primary'}" data-id="${esc(r.id)}" data-opt="${esc(o.id)}">${esc(o.label)}</button>`).join('')}</div>` : ''}
+    <div class="tail">${tail.map(o => `<button class="btn ghost" data-id="${esc(r.id)}" data-opt="${esc(o.id)}">${esc(o.label)}</button>`).join('')}</div>
   </div>`
 }
 
@@ -693,13 +824,22 @@ function renderReqs() {
   // Waiting now, as on the glasses; snoozed and too-old ones go under Later.
   const now = S.reqs.filter(r => !r.snooze && !r.old)
   const later = S.reqs.filter(r => r.snooze || r.old)
-  $('#count').hidden = !now.length
-  $('#count').textContent = now.length
-  $('#reqs').innerHTML = now.length ? now.map(reqCard).join('') : '<p class="empty">No messages waiting.</p>'
-  $('#laterbox').hidden = !later.length
-  $('#latersum').textContent = `Later (${later.length})`
-  $('#later').innerHTML = later.map(reqCard).join('')
+  for (const id of ['#n-req', '#n-req2']) {
+    $(id).hidden = !now.length
+    $(id).textContent = now.length
+  }
+  $('#n-now').textContent = now.length
+  $('#n-later').textContent = later.length
+  for (const b of document.querySelectorAll('#reqtabs button')) b.setAttribute('aria-selected', b.dataset.view === reqView)
+  const list = reqView === 'now' ? now : later
+  $('#reqs').innerHTML = list.length ? list.map(reqRow).join('') : `<p class="empty">${reqView === 'now' ? 'No messages waiting.' : 'Nothing put off for later.'}</p>`
 }
+$('#reqtabs').addEventListener('click', e => {
+  const b = e.target.closest('button')
+  if (!b) return
+  reqView = b.dataset.view
+  renderReqs()
+})
 
 async function choose(b) {
   b.disabled = true
@@ -716,7 +856,7 @@ async function choose(b) {
     b.disabled = false
   }
 }
-for (const id of ['#reqs', '#later']) $(id).addEventListener('click', e => {
+$('#reqs').addEventListener('click', e => {
   const b = e.target.closest('button[data-opt]')
   if (b) choose(b)
 })
@@ -726,7 +866,7 @@ async function openMore(reqId) {
   const r = S.reqs.find(x => x.id === reqId)
   const { times } = await api(`/api/admin/more?id=${encodeURIComponent(reqId)}`)
   openSheet(`More times for ${r?.name ?? ''}`, '"Ask for" sends them the time to say yes to; "Book" books it.', times.length
-    ? `<div class="answers">${times.map(o => `<button class="btn ${o.id.startsWith('ask:') ? 'ask' : ''}" data-id="${esc(reqId)}" data-opt="${esc(o.id)}">${esc(o.label)}</button>`).join('')}</div>`
+    ? `<div class="answers">${times.map(o => `<button class="btn ${o.id.startsWith('ask:') ? 'soft' : 'primary'}" data-id="${esc(reqId)}" data-opt="${esc(o.id)}">${esc(o.label)}</button>`).join('')}</div>`
     : '<p class="muted">No other free times in the next week.</p>')
   sheet.querySelector('.answers')?.addEventListener('click', e => {
     const b = e.target.closest('button[data-opt]')
@@ -747,8 +887,7 @@ function renderSettings() {
 function changed() {
   if (S?.setupNeeded) return
   dirty = true
-  $('#savebar').hidden = $('#settings').hidden
-  document.body.classList.toggle('unsaved', !$('#savebar').hidden)
+  $('#savebar').hidden = tab !== 'settings'
 }
 $('#form').addEventListener('input', changed)
 $('#form').addEventListener('change', changed)
@@ -757,29 +896,17 @@ $('#save').onclick = () => saveSettings($('#form'), $('#save'))
 $('#discard').onclick = () => {
   dirty = false
   $('#savebar').hidden = true
-  document.body.classList.remove('unsaved')
   renderSettings()
 }
-$('#logout').onclick = async () => {
+const logout = async () => {
   await api('/api/admin/logout', {}).catch(() => {})
   SID = ''
   sessionStorage.removeItem('booked_sid')
   signedOut()
 }
+$('#logout').onclick = $('#logout2').onclick = logout
 
-// ---------- Tabs, toasts, start ----------
-
-$('#tabbar').addEventListener('click', e => {
-  const b = e.target.closest('button[data-tab]')
-  if (!b) return
-  for (const t of document.querySelectorAll('#tabbar button[data-tab]')) {
-    t.setAttribute('aria-selected', t === b)
-    $('#' + t.dataset.tab).hidden = t !== b
-  }
-  $('#savebar').hidden = !(dirty && b.dataset.tab === 'settings')
-  document.body.classList.toggle('unsaved', !$('#savebar').hidden)
-  scrollTo(0, 0)
-})
+// ---------- Toasts ----------
 
 let toastTimer
 function toast(text, ms = 3000) {
@@ -818,23 +945,19 @@ function undoToast(p) {
   toastTimer = setInterval(tick, 250)
 }
 
-// ---------- Inside Telegram: theme, Back button, swipes, haptics ----------
+// ---------- Inside Telegram: colours, Back button, swipes, haptics ----------
 // Every call is checked against the user's Telegram version: older apps lack them.
 const tgUi = TG && (() => {
   const at = v => TG.isVersionAtLeast(v)
-  const root = document.documentElement
-  root.classList.add('tg')
-  // Date and time pickers follow Telegram's theme, not the phone's.
-  const scheme = () => (root.style.colorScheme = TG.colorScheme)
-  scheme()
-  TG.onEvent('themeChanged', scheme)
+  document.documentElement.classList.add('tg')
   if (at('6.1')) {
-    TG.setHeaderColor('secondary_bg_color') // matches --bg and follows theme changes
-    TG.setBackgroundColor('secondary_bg_color')
+    // The console is dark: Telegram's header and background match it.
+    TG.setHeaderColor(at('6.9') ? '#0a0a0b' : 'bg_color')
+    TG.setBackgroundColor('#0a0a0b')
     // Android's back key and Telegram's Back step back through sheets instead of closing Booked.
     TG.BackButton.onClick(() => (sheetBack ? sheetBack() : sheet.close()))
   }
-  if (at('7.10')) TG.setBottomBarColor('bg_color')
+  if (at('7.10')) TG.setBottomBarColor('#111113')
   sheet.addEventListener('close', () => {
     if (at('6.1')) TG.BackButton.hide()
     if (at('7.7')) TG.enableVerticalSwipes()
