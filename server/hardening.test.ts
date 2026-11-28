@@ -240,4 +240,22 @@ describe('server', () => {
     assert.equal(d.reqs.find((r: any) => r.id === 'r3').status, 'new')
     assert.ok(existsSync(s.store + '.bak'))
   })
+
+  test('a chat past the 24 h window still gets booked; the owner is told to text them', async () => {
+    const now = Date.now()
+    const slot = Math.ceil((now + 3 * 60 * MIN) / (15 * MIN)) * 15 * MIN
+    const req = { id: 'r1', ownerId: 5, chatId: 400, via: 'business', name: 'Old', text: 'can I come later?', at: now - 25 * 60 * MIN, intent: 'book', slots: [slot], status: 'new' }
+    const s = await start({ ...empty(), biz: { 5: { ...owner, connId: 'c1' } }, devices: { dev: 5 }, reqs: [req] })
+    const auth = { Authorization: 'Bearer dev' }
+    const act = async (option: string) => (await s.api('/api/act', { method: 'POST', headers: auth, body: JSON.stringify({ id: 'r1', option }) })).json()
+    assert.match((await act(`ask:${slot}`)).toast, /too old for Booked to message/) // asking needs a message: refused at once
+    assert.ok((await act(`slot:${slot}`)).pending)
+    await waitFor(() => repliesTo(5).some(t => t.startsWith('Follow up: booked Old for')), 8000)
+    const d = JSON.parse(readFileSync(s.store, 'utf8'))
+    assert.deepEqual(d.appts.map((a: any) => a.chatId), [400])
+    assert.equal(d.reqs[0].status, 'done')
+    const { notice } = await (await s.api('/api/state', { headers: auth })).json()
+    assert.match(notice.text, /^Booked Old .* · Not sent: text them yourself$/)
+    assert.equal(notice.ok, false)
+  })
 })

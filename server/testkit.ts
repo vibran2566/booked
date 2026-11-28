@@ -29,8 +29,9 @@ export async function fakeTelegram() {
       return ok(updates.filter((u: any) => u.update_id >= p.offset))
     }
     await new Promise(r => setTimeout(r, 100)) // a real send takes a moment, which is when races happen
-    // Chat 403 has blocked the bot; chat 429 hits flood control once.
+    // Chat 403 has blocked the bot; chat 429 hits flood control once; chat 400 last wrote over 24 h ago.
     if (p.chat_id === 403) return res.writeHead(403).end(JSON.stringify({ ok: false, error_code: 403, description: 'Forbidden: bot was blocked by the user' }))
+    if (p.chat_id === 400) return res.writeHead(400).end(JSON.stringify({ ok: false, error_code: 400, description: 'Bad Request: BUSINESS_PEER_USAGE_MISSING' }))
     if (p.chat_id === 429 && !sent.some(m => m.chat_id === 429 && m.method === 'flood')) {
       sent.push({ method: 'flood', chat_id: 429 })
       return res.writeHead(429).end(JSON.stringify({ ok: false, error_code: 429, description: 'Too Many Requests', parameters: { retry_after: 1 } }))

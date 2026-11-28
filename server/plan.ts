@@ -134,9 +134,14 @@ export function timeRow(r: { intent: Intent; when?: When }, appt: Interval | und
 // for an answer; labels say what the customer gets.
 export function card(r: CardReq, appt: Interval | undefined, now: number, info = false, busyUntil?: number): { note?: string; options: Option[] } {
   const clear = { id: 'skip', label: 'Clear (send nothing)' }
-  // Past Telegram's 24 h reply window nothing Booked sends would arrive: only clear it away.
-  if (r.old) return { note: 'Too old for Booked to reply: text them yourself', options: [clear] }
   const verb = r.intent === 'move' && appt ? 'Move to' : 'Book'
+  // Past Telegram's 24 h reply window Booked can't message them, but it can still book,
+  // move or cancel; the owner texts them. Nothing to ask, so the times are booked as they are.
+  if (r.old) {
+    const times = r.intent === 'book' || r.intent === 'move' ? r.slots.filter(t => t > now).slice(0, 3).map(t => ({ id: `slot:${t}`, label: `${verb} ${label(t, now)} (no message)` })) : []
+    const cancel = r.intent === 'cancel' && appt ? [{ id: 'cancel', label: `Cancel their ${label(appt.start, now)} (no message)` }] : []
+    return { note: 'Chat too old for Booked to message: text them after', options: [...times, ...cancel, clear] }
+  }
   const p = r.proposal
   const notice = r.intent === 'other' && !p && NOTICE.test(r.text ?? '') // nothing to answer
   const options: Option[] = []

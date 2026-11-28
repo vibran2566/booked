@@ -23,10 +23,12 @@ describe('card', () => {
     assert.deepEqual(ids(card({ intent: 'book', slots: [] }, undefined, now)), ['more', 'busy', 'later', 'skip'])
     // With a client now: Busy says when the reply comes, as the message does.
     assert.equal(card({ intent: 'book', slots }, undefined, now, false, now + 40 * MIN).options[2].label, "Busy: say I'll reply by 10:40 AM")
-    // Past Telegram's 24 h reply window: only clear it away.
+    // Past Telegram's 24 h reply window: still bookable, with no message; the owner texts them.
     const old = card({ intent: 'book', slots, old: true }, undefined, now)
-    assert.deepEqual(ids(old), ['skip'])
-    assert.match(old.note!, /Too old for Booked to reply/)
+    assert.deepEqual(ids(old), [...slots.slice(0, 3).map(t => `slot:${t}`), 'skip'])
+    assert.match(old.options[0].label, /^Book Today 11:00 AM \(no message\)$/)
+    assert.match(old.note!, /too old for Booked to message/)
+    assert.deepEqual(ids(card({ intent: 'other', slots: [], old: true }, undefined, now)), ['skip'])
   })
 
   test('rows fit the message: a notice gets a thanks and no Busy; a question gets prices & info (when set) and Busy', () => {

@@ -2,7 +2,7 @@ import http from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { extname, normalize } from 'node:path'
 import { db, save, prune, bizFor, id, langOf, type Biz, type Req, type Appt } from './store.ts'
-import { askedTime, candidates, label, midnight, nextDays, pickSlots, type Asked, type Interval, type When } from './time.ts'
+import { askedTime, candidates, label, midnight, nextDays, pickSlots, spoken, type Asked, type Interval, type When } from './time.ts'
 import { scheduleDays, moveSlots, walkInSlot, moveText, cancelText, reach, reachNote, proposalBusy, lateList, lateText, lateResult, type Reach } from './schedule.ts'
 import { aiName } from './ai.ts'
 import { voiceReady, transcribe, punctuate, wav, silent, words, command, MAX_DICTATION, MAX_NOTE_S, MAX_NOTE_BYTES, type Command } from './voice.ts'
@@ -532,10 +532,12 @@ type Pending = { id: string; ownerId: number; reqId?: string; label: string; sen
 const pending = new Map<string, Pending>()
 const notices = new Map<number, { text: string; at: number; ok?: boolean }>() // last result per owner, flashed on the glasses; ok false: it didn't go through
 
+// Telegram only lets business bots reply in chats the customer wrote to in the last 24 h.
+const tooOld = (e: unknown) => (e as Error).message.includes('BUSINESS_PEER_USAGE_MISSING')
+
 function friendly(e: unknown): string {
   const msg = (e as Error).message
-  // Telegram only lets business bots reply in chats the customer wrote to recently.
-  if (msg.includes('BUSINESS_PEER_USAGE_MISSING')) return 'Chat too old for Booked. Reply on phone'
+  if (tooOld(e)) return 'Chat too old for Booked. Reply on phone'
   if (/blocked by the user|user is deactivated/.test(msg)) return 'Not sent: they blocked the bot'
   if (msg.includes('Business is not connected')) return 'Not sent: Telegram Business is off'
   if (msg.includes('Business replies are off')) return 'Not sent: allow replies in Telegram'
@@ -556,7 +558,8 @@ function hold(ownerId: number, label: string, reqId: string | undefined, run: ()
       text = await p.run()
       // A card that is still waiting and not snoozed afterwards wasn't answered (time taken, nothing to send).
       const r = p.reqId ? db.reqs.find(x => x.id === p.reqId) : undefined
-      ok = !(r && r.status === 'new' && !(r.snooze && r.snooze > Date.now()))
+      // Done but not messaged (chat too old) needs the owner too: shown like a failure, longer.
+      ok = !(r && r.status === 'new' && !(r.snooze && r.snooze > Date.now())) && !text.includes('Not sent')
     } catch (e) {
       console.warn('Action failed:', (e as Error).message)
       text = friendly(e)
@@ -799,12 +802,18 @@ async function answer(req: Req, option: string): Promise<string> {
 
   // Cancel messages the customer first and only then changes the calendar, so a
   // refused message never leaves a change the customer doesn't know about.
+  // Past Telegram's 24 h window a booking, move or cancel still happens; the owner texts them,
+  // and the bot keeps a reminder in the owner's own chat so it isn't lost when the flash goes.
+  const unsent = ' · Not sent: text them yourself'
+  const followUp = (what: string) =>
+    tg('sendMessage', { chat_id: ownerId, text: `Follow up: ${what}. Booked couldn't message ${req.name}: Telegram allows it only within 24 h of their last message. Text them yourself.` }).catch(e => console.warn('Follow-up note failed:', e.message))
   if (option === 'cancel' && appt) {
-    await send(biz, req.chatId, req.via, say({ k: 'cancelled', start: appt.start }, Date.now(), req.lang))
+    const sent = await send(biz, req.chatId, req.via, say({ k: 'cancelled', start: appt.start }, Date.now(), req.lang)).then(() => true, e => (tooOld(e) ? false : Promise.reject(e)))
     appt.status = 'cancelled'
     appt.proposed = undefined
     if (appt.gid && biz.google) await googleDelete(biz, appt.gid).catch(e => console.warn('Google delete failed:', e.message))
-    return finish(`Cancelled ${name}`)
+    if (!sent) await followUp(`cancelled ${req.name}'s ${spoken(appt.start, Date.now())}`)
+    return finish(`Cancelled ${name}${sent ? '' : unsent}`)
   }
 
   const start = Number(option.startsWith('slot:') && option.slice(5))
@@ -826,22 +835,26 @@ async function answer(req: Req, option: string): Promise<string> {
     const was = { start: moving.start, end: moving.end, made: moving.made, proposed: moving.proposed }
     Object.assign(moving, { start, end, made: Date.now(), proposed: undefined })
     save()
-    await send(biz, req.chatId, req.via, say({ k: 'moved', start }, Date.now(), req.lang)).catch(e => {
+    const sent = await send(biz, req.chatId, req.via, say({ k: 'moved', start }, Date.now(), req.lang)).then(() => true, e => {
+      if (tooOld(e)) return false
       Object.assign(moving, was)
       throw e
     })
     if (moving.gid && biz.google) await googleMove(biz, moving.gid, summary, start, end).catch(e => console.warn('Google move failed:', e.message))
-    return finish(`Moved ${name} to ${label(start, Date.now())}`)
+    if (!sent) await followUp(`moved ${req.name} to ${spoken(start, Date.now())}`)
+    return finish(`Moved ${name} to ${label(start, Date.now())}${sent ? '' : unsent}`)
   }
   const a: Appt = { id: id(), ownerId, chatId: req.chatId, via: req.via, name: req.name, start, end, made: Date.now(), status: 'booked' }
   db.appts.push(a)
   save()
-  await send(biz, req.chatId, req.via, say({ k: 'booked', start }, Date.now(), req.lang)).catch(e => {
+  const sent = await send(biz, req.chatId, req.via, say({ k: 'booked', start }, Date.now(), req.lang)).then(() => true, e => {
+    if (tooOld(e)) return false
     db.appts.splice(db.appts.indexOf(a), 1)
     throw e
   })
   if (biz.google) a.gid = await googleInsert(biz, summary, start, end).catch(e => (console.warn('Google insert failed:', e.message), undefined))
-  return finish(`Booked ${name} ${label(start, Date.now())}`)
+  if (!sent) await followUp(`booked ${req.name} for ${spoken(start, Date.now())}`)
+  return finish(`Booked ${name} ${label(start, Date.now())}${sent ? '' : unsent}`)
 }
 
 // One card option, picked on the glasses or in the dashboard. Anything that messages
@@ -850,8 +863,8 @@ async function choose(ownerId: number, reqId: string, option: string): Promise<{
   // A second tap (or request) while one action for this card is held would answer the customer twice.
   if ([...pending.values()].some(p => p.ownerId === ownerId && p.reqId === reqId)) return { toast: 'Already sending' }
   if (option === 'info' && !db.biz[ownerId].info) return { toast: await act(ownerId, reqId, option) }
-  // Past Telegram's reply window: say so now, not after the 5 s countdown. Clear and Later send nothing.
-  if (option !== 'skip' && option !== 'later' && cards(ownerId).find(c => c.id === reqId)?.old) return { toast: 'Too old for Booked to reply: text them yourself' }
+  // Past Telegram's reply window only what works without a message: booking, moving, cancelling (the card's rows).
+  if (cards(ownerId).find(c => c.id === reqId)?.old && !/^(slot:|cancel$|skip$|later$)/.test(option)) return { toast: 'Chat too old for Booked to message: text them yourself' }
   const what = describe(ownerId, reqId, option)
   if (!what) return { toast: db.reqs.some(r => r.id === reqId && r.ownerId === ownerId && r.status === 'new') ? "That time isn't offered" : 'Already handled' }
   return { pending: hold(ownerId, what, reqId, () => act(ownerId, reqId, option)) }
