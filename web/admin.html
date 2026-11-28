@@ -486,6 +486,28 @@ let day = 0 // index into S.days
 let tab = 'schedule'
 let reqView = 'now' // requests: waiting now, or later (snoozed and too old)
 let dirty = false // settings edited but not saved: a reload or tab switch keeps them
+let setupShown = false // the setup form is on screen: background reloads leave the owner's edits alone
+
+// Unsaved edits to the setup or to Hours & prices, kept on this phone as they're made, so
+// closing the Mini App (or a reload) doesn't lose them. Gone once saved or discarded.
+const DRAFT = kind => `booked_draft_${kind}`
+const readForm = form => ({ name: form.bizname.value, slotMin: readLength(form.querySelector('.length')), info: form.info.value, week: readHours(form.querySelector('.hours')), breaks: readBreaks(form.querySelector('.hours')) })
+function keepDraft(kind, form) {
+  try { localStorage.setItem(DRAFT(kind), JSON.stringify(readForm(form))) } catch {} // storage blocked: edits live until the app closes
+}
+function draft(kind) {
+  try { return JSON.parse(localStorage.getItem(DRAFT(kind)) || 'null') } catch { return null }
+}
+function dropDraft(kind) {
+  try { localStorage.removeItem(DRAFT(kind)) } catch {}
+}
+function fillForm(form, v) {
+  form.bizname.value = v.name
+  form.info.value = v.info
+  hoursEditor(form.querySelector('.hours'), v.week, v.breaks)
+  lengthEditor(form.querySelector('.length'), v.slotMin)
+}
+const saved = () => ({ name: S.name, info: S.info, week: S.week, breaks: S.breaks, slotMin: S.slotMin })
 const $ = s => document.querySelector(s)
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
 const CHEVRON = '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>'
@@ -538,7 +560,11 @@ async function load() {
   st.textContent = S.setupNeeded ? 'Setup needed' : S.glasses ? 'Glasses linked' : 'No glasses linked'
   for (const n of document.querySelectorAll('.nav-item[data-tab], .bottomnav button')) n.disabled = !!S.setupNeeded
   $('#tabbar').hidden = !!S.setupNeeded // nothing to switch to until the setup is saved
-  if (S.setupNeeded) return renderSetup(), showTab('setup')
+  if (S.setupNeeded) {
+    if (!setupShown) renderSetup() // drawn once: a reload must not wipe what's being filled in
+    return showTab('setup')
+  }
+  setupShown = false
   if (tab === 'setup') tab = calStep ? 'calendars' : 'schedule'
   renderCalendars($('#calsetup'))
   renderDays()
@@ -669,6 +695,7 @@ async function saveSettings(form, btn) {
   try {
     const r = await api('/api/admin/settings', { name: form.bizname.value, slotMin: readLength(form.querySelector('.length')), info: form.info.value, week: readHours(form.querySelector('.hours')), breaks: readBreaks(form.querySelector('.hours')) })
     const wasSetup = S.setupNeeded
+    dropDraft(form.id === 'setupform' ? 'setup' : 'settings') // saved: nothing left to keep
     if (wasSetup) calStep = true // next: link a calendar
     dirty = false
     $('#savebar').hidden = true
@@ -686,11 +713,8 @@ async function saveSettings(form, btn) {
 // ---------- First-run setup ----------
 
 function renderSetup() {
-  const f = $('#setupform')
-  f.bizname.value = S.name
-  hoursEditor(f.querySelector('.hours'), S.week, S.breaks)
-  lengthEditor(f.querySelector('.length'), S.slotMin)
-  f.info.value = S.info
+  fillForm($('#setupform'), draft('setup') ?? saved())
+  setupShown = true
 }
 $('#presets').addEventListener('click', e => {
   const b = e.target.closest('button')
@@ -698,7 +722,10 @@ $('#presets').addEventListener('click', e => {
   const days = b.dataset.days.split(',').map(Number)
   hoursEditor($('#setupform .hours'), Array.from({ length: 7 }, (_, d) => (days.includes(d) ? { open: Number(b.dataset.open), close: Number(b.dataset.close) } : null)), readBreaks($('#setupform .hours')))
   $('#presets').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b))
+  keepDraft('setup', $('#setupform'))
 })
+$('#setupform').addEventListener('input', () => keepDraft('setup', $('#setupform')))
+$('#setupform').addEventListener('change', () => keepDraft('setup', $('#setupform')))
 $('#setupform').addEventListener('submit', e => {
   e.preventDefault()
   saveSettings(e.target, e.submitter || e.target.querySelector('.btn.primary'))
@@ -1029,11 +1056,10 @@ async function openMore(reqId) {
 // ---------- Settings ----------
 
 function renderSettings() {
-  const f = $('#form')
-  f.bizname.value = S.name
-  f.info.value = S.info
-  hoursEditor(f.querySelector('.hours'), S.week, S.breaks)
-  lengthEditor(f.querySelector('.length'), S.slotMin)
+  const d = draft('settings') // edits left unsaved when the app was closed
+  fillForm($('#form'), d ?? saved())
+  if (d) dirty = true
+  $('#savebar').hidden = !(dirty && tab === 'settings')
   renderCalendars($('#calsettings'))
 }
 
@@ -1089,9 +1115,10 @@ $('#caldone').onclick = () => {
 document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && S && !S.google && S.googleReady && load().catch(() => {}))
 // Any edit shows the save bar; switching tabs or a background reload keeps the edits.
 function changed() {
-  if (S?.setupNeeded) return
+  if (S?.setupNeeded) return keepDraft('setup', $('#setupform'))
   dirty = true
   $('#savebar').hidden = tab !== 'settings'
+  keepDraft('settings', $('#form'))
 }
 $('#form').addEventListener('input', changed)
 $('#form').addEventListener('change', changed)
@@ -1099,6 +1126,7 @@ $('#form').addEventListener('submit', e => e.preventDefault())
 $('#save').onclick = () => saveSettings($('#form'), $('#save'))
 $('#discard').onclick = () => {
   dirty = false
+  dropDraft('settings')
   $('#savebar').hidden = true
   renderSettings()
 }
