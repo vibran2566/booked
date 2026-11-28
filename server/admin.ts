@@ -5,7 +5,7 @@ import http from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { networkInterfaces } from 'node:os'
 import { db, save, id, langOf, type Biz, type Appt } from './store.ts'
-import { candidates, label, midnight, nextDays, type Interval } from './time.ts'
+import { breaksOf, candidates, label, midnight, nextDays, type Interval } from './time.ts'
 import type { Reach } from './schedule.ts'
 import { authUrl, googleReady, googleInsert, googleMove, googleDelete } from './google.ts'
 import { icsUrl, icsCheck } from './ics.ts'
@@ -193,7 +193,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, url: U
       notice: deps.notices.get(ownerId),
       setupNeeded: !!biz.setupNeeded,
       glasses: Object.values(db.devices).includes(ownerId), // a pair of glasses is linked
-      brk: biz.hours.break ?? null, // the daily break
+      breaks: breaksOf(biz.hours), // daily breaks
       google: !!biz.google,
       googleReady, // this server can connect Google Calendar
       ics: biz.ics ?? [],
@@ -255,9 +255,12 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, url: U
       return { open, close }
     }) as ({ open: number; close: number } | null)[]
     const open = hours.flatMap((h, d) => (h ? [{ d, ...h }] : []))
-    // A daily break, the same on every open day.
-    const brk = b.brk ? { start: int(b.brk.start, 0, 24 * 60, 'break start'), end: int(b.brk.end, 0, 24 * 60, 'break end') } : undefined
-    if (brk && brk.end < brk.start + 5) throw fail(400, 'The break must end after it starts')
+    // Daily breaks, the same on every open day.
+    if (b.breaks !== undefined && (!Array.isArray(b.breaks) || b.breaks.length > 6)) throw fail(400, 'Up to 6 breaks')
+    const breaks = ((b.breaks ?? []) as any[])
+      .map(x => ({ start: int(x?.start, 0, 24 * 60, 'break start'), end: int(x?.end, 0, 24 * 60, 'break end') }))
+      .sort((x, y) => x.start - y.start)
+    if (breaks.some(x => x.end < x.start + 5)) throw fail(400, 'Each break must end after it starts')
     const info = typeof b.info === 'string' ? b.info.trim() : ''
     if (info.length > 600) throw fail(400, 'Keep prices & info under 600 characters')
     biz.info = info || undefined
@@ -270,7 +273,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, url: U
       close: open.length ? Math.max(...open.map(h => h.close)) : biz.hours.close,
       days: open.map(h => h.d),
       byDay: Object.fromEntries(open.map(h => [h.d, { open: h.open, close: h.close }])),
-      ...(brk ? { break: brk } : {}),
+      ...(breaks.length ? { breaks } : {}),
     }
     save()
     return json(res, 200, { toast: 'Saved' })

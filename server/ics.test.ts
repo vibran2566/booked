@@ -29,12 +29,15 @@ test('calendar link: https or webcal only, never into a private network', () => 
     assert.throws(() => icsUrl(bad), bad)
 })
 
-test('daily break: no slot overlaps it, and a time asked for inside it says so', () => {
-  const hours: Hours = { open: 9 * 60, close: 18 * 60, days: [1], break: { start: 12 * 60, end: 13 * 60 } }
+test('daily breaks: no slot overlaps one, and a time asked for inside one says so', () => {
+  const hours: Hours = { open: 9 * 60, close: 18 * 60, days: [1], breaks: [{ start: 12 * 60, end: 13 * 60 }, { start: 15 * 60, end: 15 * 60 + 15 }] }
   const day = new Date(at(30, 0)).getTime() // Monday
   const slots = candidates({ when: { days: [day] }, busy: [], hours, slotMin: 45, now: at(29, 12), limit: 0 })
   assert.ok(slots.length > 0)
   assert.ok(slots.every(t => t + 45 * MIN <= at(30, 12) || t >= at(30, 13)), 'nothing between 11:15 and 1 PM')
   assert.ok(slots.includes(at(30, 11, 15)) && slots.includes(at(30, 13)))
+  assert.ok(slots.every(t => t + 45 * MIN <= at(30, 15) || t >= at(30, 15, 15)), 'nothing over the 3:00 break')
+  // A store from before breaks were a list keeps its one break.
+  assert.ok(!candidates({ when: { days: [day] }, busy: [], hours: { open: 540, close: 1080, days: [1], break: { start: 720, end: 780 } }, slotMin: 45, now: at(29, 12), limit: 0 }).includes(at(30, 12)))
   assert.equal(askedTime({ when: { days: [day], atMin: 12 * 60 + 30 }, busy: [], hours, slotMin: 45, now: at(29, 12) })?.why, 'break')
 })

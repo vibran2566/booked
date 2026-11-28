@@ -68,6 +68,16 @@ describe('telegram', () => {
     await waitFor(() => calls('sendMessage', 900).some(m => /^Booked you /.test(m.text)), 8000)
   })
 
+  test('a new owner who pairs their glasses gets the dashboard straight away, no /start needed', async () => {
+    await start({ ...empty(), pairs: { p1: { code: '424242', expires: Date.now() + 10 * MIN } } })
+    tg.message(910, '424242')
+    await waitFor(() => calls('sendMessage', 910).length === 2)
+    const [linked, next] = calls('sendMessage', 910).map(m => m.text)
+    assert.equal(linked, 'Glasses linked ✓')
+    assert.match(next, /^Next: set your opening hours.*\/admin\?login=/s) // the tests run on http: a sign-in link instead of the Mini App button
+    assert.equal(db().biz[910].setupNeeded, true)
+  })
+
   test('business: an edit re-reads the open card, deleting its messages drops it', async () => {
     await start({ ...empty(), biz: { 5: { ...owner, connId: 'c1' } }, devices: { dev: 5 } })
     const day = (n: number) => async () => (await cards())[0]?.options.some((o: any) => o.id.startsWith('slot:') && new Date(Number(o.id.slice(5))).getDate() === inDays(n).getDate())

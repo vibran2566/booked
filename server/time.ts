@@ -4,8 +4,8 @@
 export type Interval = { start: number; end: number }
 // Minutes from midnight; days 0=Sun..6=Sat are the open days. byDay overrides
 // open/close for a weekday, so each day can keep its own hours.
-// break: a daily break on every open day (lunch), no slot overlaps it.
-export type Hours = { open: number; close: number; days: number[]; byDay?: { [day: number]: { open: number; close: number } }; break?: { start: number; end: number } }
+// breaks: daily breaks on every open day; no slot overlaps them. break: the single break stores saved before breaks were a list.
+export type Hours = { open: number; close: number; days: number[]; byDay?: { [day: number]: { open: number; close: number } }; breaks?: { start: number; end: number }[]; break?: { start: number; end: number } }
 // Which days the customer means, an optional daily window and an optional exact
 // time ("at 2:30"), all in minutes from midnight.
 export type When = { days: number[]; fromMin?: number; toMin?: number; atMin?: number }
@@ -13,11 +13,12 @@ export type When = { days: number[]; fromMin?: number; toMin?: number; atMin?: n
 const DAY = 24 * 60 * 60 * 1000
 const MIN = 60 * 1000
 
-// Whether [start, end) overlaps that day's break.
+// The daily breaks, in minutes from midnight.
+export const breaksOf = (h: Hours) => h.breaks ?? (h.break ? [h.break] : [])
+// Whether [start, end) overlaps one of that day's breaks.
 export const inBreak = (h: Hours, start: number, end: number) => {
-  if (!h.break) return false
   const day = midnight(start)
-  return start < day + h.break.end * MIN && end > day + h.break.start * MIN
+  return breaksOf(h).some(b => start < day + b.end * MIN && end > day + b.start * MIN)
 }
 
 export function midnight(t: number): number {

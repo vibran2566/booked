@@ -337,8 +337,12 @@ async function onBotMessage(m: any) {
     db.devices[pair.token] = m.from.id
     save()
     await reply('Glasses linked ✓')
-    // A new owner: what Booked can't guess comes first.
-    if (db.biz[m.from.id]?.setupNeeded) await reply('Next: open the Booked dashboard (the Booked button below) and set your opening hours, appointment length and prices. Your glasses start once that is saved.')
+    await ownerMenu(m.from.id) // the Booked button by the message box (gone after /delete) comes back now, not on the next /start
+    // A new owner: what Booked can't guess comes first, with the dashboard one tap away.
+    if (db.biz[m.from.id]?.setupNeeded) {
+      const next = 'Next: set your opening hours, appointment length and prices in the Booked dashboard. Your glasses start once that is saved.'
+      await (miniApp() ? tg('sendMessage', { chat_id: m.chat.id, text: next, reply_markup: openBooked() }) : reply(`${next}\n${loginLink(m.from.id)}`))
+    }
     return
   }
 
