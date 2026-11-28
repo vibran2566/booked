@@ -203,6 +203,7 @@ const undoable = (s: State) => !!s.pending && s.pending.sendAt > Date.now() + sk
 const justSent = (s: State) => (!!s.pending && !undoable(s)) || Date.now() + skew < sentAt + 3000
 
 // The second line says what a tap does right now, and only when it matters.
+let frame = 0 // the "> N waiting" prompt steps back and forth once a second, like a terminal
 function homeText(s: State): string {
   const n = s.requests.length
   const owed = s.requests[0]?.due ? s.requests[0] : undefined
@@ -215,7 +216,7 @@ function homeText(s: State): string {
         : owed
       ? `Owe ${owed.name} a reply by ${owed.due} · tap to answer`
       : n
-        ? `> ${n} waiting · tap to answer · hold for menu`
+        ? `${frame % 2 ? ' > ' : '>  '}${n} waiting · tap to answer · hold for menu` // same characters each frame: only the > moves
         : 'Hold for menu'
   return `${status(s)}\n${fit(hint)}`
 }
@@ -550,6 +551,10 @@ setInterval(async () => {
     guardUntil = Date.now() + 1000
     await openRequest(state.requests[0]).finally(() => (busy = 0))
   } else if (state.pending) void renderHome()
+  else if (state.requests.length) {
+    frame++
+    void renderHome()
+  }
 }, 1000)
 
 // ---------- Main loop ----------
