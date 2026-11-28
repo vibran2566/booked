@@ -10,102 +10,132 @@
   color-scheme: light dark;
   --bg: #f5f4f0; --card: #fff; --text: #1c1c1e; --muted: #5f5f66; --line: #e2e0da;
   --accent: #1d6b57; --accent-ink: #fff; --soft: #e3efea; --danger: #b42318; --block: #ecebe6; --raised: #fff;
+  --warn: #8a5a00; --warn-soft: #fbf0d9;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #111213; --card: #1b1c1e; --text: #ececec; --muted: #a3a3a8; --line: #2e2f33;
     --accent: #6cc5a9; --accent-ink: #0b1f19; --soft: #1c2e28; --danger: #ff8a80; --block: #222326; --raised: #34353a;
+    --warn: #f3c56b; --warn-soft: #2d2616;
   }
 }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
-body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 [hidden] { display: none !important; }
 
 .wrap { max-width: 640px; margin: 0 auto; padding: 0 16px; }
-header { padding: 20px 0 8px; }
-header small { color: var(--muted); font-size: 14px; }
-h1 { margin: 2px 0 0; font-size: 24px; line-height: 1.2; overflow-wrap: anywhere; }
-h2 { margin: 0; font-size: 19px; }
-
-nav { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 8px 0 12px; }
-.tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; background: var(--block); border-radius: 12px; padding: 4px; }
-.tabs button { min-height: 44px; border: 0; border-radius: 9px; background: transparent; font-weight: 600; font-size: 15px; color: var(--muted); }
-.tabs button[aria-selected="true"] { background: var(--raised); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / .12); }
-
-.days { display: flex; gap: 6px; overflow-x: auto; padding: 2px 2px 10px; margin: 0 -2px; scrollbar-width: none; }
-.days::-webkit-scrollbar { display: none; }
-.days button { flex: 0 0 52px; min-height: 68px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); display: grid; place-items: center; padding: 6px 0; font-size: 13px; color: var(--muted); position: relative; }
-.days button b { font-size: 18px; color: var(--text); }
-.days button.has::after { content: ""; position: absolute; bottom: 5px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
-.days button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-.days button[aria-pressed="true"] b { color: var(--accent-ink); }
-.days button[aria-pressed="true"].has::after { background: var(--accent-ink); }
-
-.dayhead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 6px 0 2px; flex-wrap: wrap; }
+header { padding: 20px 0 12px; }
+header small { color: var(--muted); font-size: 14px; font-weight: 600; letter-spacing: .02em; }
+h1 { margin: 2px 0 0; font-size: 26px; line-height: 1.2; overflow-wrap: anywhere; }
+h2 { margin: 0; font-size: 20px; line-height: 1.25; }
+h3 { margin: 0 0 4px; font-size: 16px; }
+p { margin: 0; }
 .muted { color: var(--muted); }
-.row { display: flex; gap: 8px; margin: 12px 0; }
-.row > * { flex: 1; }
+.small { font-size: 14px; }
+main { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
 
-.btn { min-height: 48px; padding: 10px 16px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); font-weight: 600; }
+/* Tabs sit at the bottom, in thumb reach inside Telegram. */
+.tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; background: var(--card); border-top: 1px solid var(--line); padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); }
+.tabbar .tabs { max-width: 640px; margin: 0 auto; display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.tabbar button { min-height: 52px; border: 0; border-radius: 12px; background: transparent; font-weight: 600; font-size: 15px; color: var(--muted); display: grid; place-items: center; gap: 0; position: relative; }
+.tabbar button[aria-selected="true"] { color: var(--accent); background: var(--soft); }
+.tabbar .count { position: absolute; top: 6px; right: calc(50% - 46px); min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--danger); color: #fff; font-size: 12px; line-height: 20px; }
+
+.btn { min-height: 48px; padding: 10px 16px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); font-weight: 600; text-align: center; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .btn.danger { color: var(--danger); }
 .btn.danger.armed { background: var(--danger); border-color: var(--danger); color: var(--card); }
 .btn:disabled { opacity: .5; cursor: default; }
 .btn.full { width: 100%; }
+.row { display: flex; gap: 8px; margin: 12px 0; }
+.row > * { flex: 1; }
+.linkbtn { min-height: 40px; padding: 6px 10px; border: 0; border-radius: 10px; background: transparent; color: var(--muted); font-weight: 600; font-size: 14px; }
+.linkbtn:hover { background: var(--block); }
 
-.list { display: grid; gap: 8px; padding-bottom: 96px; min-height: 40vh; }
-.item { display: grid; grid-template-columns: 84px 1fr; gap: 12px; align-items: center; width: 100%; text-align: left; min-height: 64px; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--card); }
+.section-title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 18px 0 8px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; }
+.stack { display: grid; gap: 12px; }
+.empty { padding: 36px 8px; text-align: center; color: var(--muted); }
+.banner { border-radius: 14px; padding: 12px 14px; background: var(--warn-soft); color: var(--text); border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent); }
+
+/* ---------- Schedule ---------- */
+.days { display: flex; gap: 6px; overflow-x: auto; padding: 2px 2px 10px; margin: 0 -2px; scrollbar-width: none; }
+.days::-webkit-scrollbar { display: none; }
+.days button { flex: 0 0 54px; min-height: 68px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); display: grid; place-items: center; padding: 6px 0; font-size: 13px; color: var(--muted); position: relative; }
+.days button b { font-size: 18px; color: var(--text); }
+.days button.has::after { content: ""; position: absolute; bottom: 5px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+.days button.closed { opacity: .55; }
+.days button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); opacity: 1; }
+.days button[aria-pressed="true"] b { color: var(--accent-ink); }
+.days button[aria-pressed="true"].has::after { background: var(--accent-ink); }
+.dayhead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 6px 0 2px; flex-wrap: wrap; }
+.list { display: grid; gap: 8px; align-content: start; }
+.item { display: grid; grid-template-columns: 80px 1fr; gap: 12px; align-items: center; width: 100%; text-align: left; min-height: 64px; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--card); }
 .item time { font-variant-numeric: tabular-nums; font-weight: 600; font-size: 15px; }
 .item time span { display: block; font-weight: 400; color: var(--muted); font-size: 14px; }
 .item .who { font-weight: 600; overflow-wrap: anywhere; }
 .item .who small { display: block; font-weight: 400; color: var(--muted); font-size: 14px; }
+.item .who .asked { color: var(--warn); font-weight: 600; }
 .item.block { background: repeating-linear-gradient(-45deg, var(--block) 0 8px, var(--card) 8px 16px); }
+.item.now { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
 .item.past { opacity: .55; }
-.empty { padding: 28px 8px; text-align: center; color: var(--muted); }
 
-.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
-.req { display: grid; gap: 6px; }
+/* ---------- Requests ---------- */
+.req { display: grid; gap: 8px; }
 .req .top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
-.req q { overflow-wrap: anywhere; }
-#reqs { align-content: start; } /* one card doesn't stretch to the list's min-height */
-.opts { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 6px; margin-top: 4px; }
-.opts .btn { min-height: 44px; padding: 8px 12px; text-align: left; }
-.badge { display: inline-block; font-size: 13px; font-weight: 600; padding: 2px 8px; border-radius: 99px; background: var(--soft); color: var(--text); }
+.req .top b { overflow-wrap: anywhere; }
+.req q { overflow-wrap: anywhere; font-size: 17px; }
+.req .note { font-size: 14px; color: var(--muted); }
+.answers { display: flex; flex-wrap: wrap; gap: 6px; }
+.answers .btn { min-height: 44px; padding: 8px 14px; flex: 1 1 auto; }
+.answers .btn.ask { background: var(--soft); border-color: transparent; }
+.tail { display: flex; flex-wrap: wrap; gap: 2px; margin: -2px -6px -6px; }
+details.later { margin-top: 18px; }
+details.later summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 600; color: var(--muted); }
 
-form { display: grid; gap: 14px; padding-bottom: 96px; }
+/* ---------- Forms ---------- */
+form { display: grid; gap: 14px; }
 label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; font-weight: 600; font-size: 15px; }
-input[type=text], input[type=number], input[type=time], select, textarea { min-height: 48px; width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); font-weight: 400; font-size: 16px; }
+input[type=text], input[type=number], input[type=time], select, textarea { min-height: 48px; width: 100%; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); font-weight: 400; font-size: 16px; }
+textarea { resize: vertical; }
+.hint { font-weight: 400; color: var(--muted); font-size: 14px; }
 .check { display: flex; align-items: center; gap: 10px; font-weight: 400; min-height: 44px; }
 .check input { width: 22px; height: 22px; accent-color: var(--accent); flex: none; }
 .check:has(input:disabled) { color: var(--muted); }
-.hours { display: grid; gap: 8px; }
-.hour { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 8px; align-items: center; min-height: 48px; }
-.hour .check { font-weight: 600; }
-.hour .times { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 6px; align-items: center; }
-.hour .times input { padding: 10px 8px; }
-.hour .times input::-webkit-calendar-picker-indicator { display: none; } /* room for "10:00 AM" at 360px; tapping still opens the picker */
-.hour .closed { color: var(--muted); }
 
-.chips { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 6px; max-height: 232px; overflow-y: auto; }
-.chips button { min-height: 44px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); font-size: 15px; font-variant-numeric: tabular-nums; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips button { min-height: 44px; min-width: 56px; padding: 0 14px; border-radius: 22px; border: 1px solid var(--line); background: var(--card); font-size: 15px; font-variant-numeric: tabular-nums; }
 .chips button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.chips.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); max-height: 232px; overflow-y: auto; }
+.chips.grid button { border-radius: 10px; }
+.chips.grid > span { grid-column: 1 / -1; }
+body.unsaved main { padding-bottom: calc(170px + env(safe-area-inset-bottom)); } /* room above the save bar */
+.span { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 8px; align-items: center; }
+.span input::-webkit-calendar-picker-indicator { display: none; } /* room for "10:00 AM" at 360px; tapping still opens the picker */
+.perday { display: grid; gap: 8px; }
+.perday .d { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 8px; align-items: center; font-weight: 600; }
 
-dialog { width: 100%; max-width: 640px; margin: auto auto 0; border: 0; border-radius: 18px 18px 0 0; padding: 20px 16px calc(20px + env(safe-area-inset-bottom)); background: var(--bg); color: var(--text); max-height: 92vh; overflow-y: auto; }
+.savebar { position: fixed; left: 0; right: 0; bottom: calc(66px + env(safe-area-inset-bottom)); z-index: 9; padding: 10px 16px; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(6px); border-top: 1px solid var(--line); }
+.savebar .in { max-width: 608px; margin: 0 auto; display: flex; gap: 8px; align-items: center; }
+.savebar .in span { flex: 1; font-weight: 600; }
+
+dialog { width: 100%; max-width: 640px; margin: auto auto 0; border: 0; border-radius: 20px 20px 0 0; padding: 20px 16px calc(20px + env(safe-area-inset-bottom)); background: var(--bg); color: var(--text); max-height: 92vh; overflow-y: auto; }
 dialog::backdrop { background: rgb(0 0 0 / .4); }
 dialog .head { display: flex; justify-content: space-between; align-items: start; gap: 8px; margin-bottom: 14px; }
 dialog .x { min-width: 44px; min-height: 44px; border: 0; background: transparent; font-size: 26px; line-height: 1; color: var(--muted); }
-dialog .stack { display: grid; gap: 14px; }
 
-#toast { position: fixed; left: 16px; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); max-width: 608px; margin: 0 auto; z-index: 20; display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 16px; min-height: 56px; border-radius: 14px; background: var(--text); color: var(--bg); box-shadow: 0 6px 24px rgb(0 0 0 / .25); }
+#toast { position: fixed; left: 16px; right: 16px; bottom: calc(80px + env(safe-area-inset-bottom)); max-width: 608px; margin: 0 auto; z-index: 20; display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 16px; min-height: 56px; border-radius: 14px; background: var(--text); color: var(--bg); box-shadow: 0 6px 24px rgb(0 0 0 / .25); }
 #toast span { flex: 1; }
 #toast button { min-height: 44px; padding: 0 16px; border: 0; border-radius: 10px; background: var(--bg); color: var(--text); font-weight: 700; }
 
 .signin { margin-top: 18vh; text-align: center; display: grid; gap: 12px; }
 .err { color: var(--danger); }
+.step { display: flex; gap: 12px; align-items: baseline; }
+.step .n { flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; font-weight: 700; font-size: 14px; }
 
 /* ---------- Inside Telegram only (html.tg, set by the Telegram block in the script) ----------
    Telegram's own theme colours (it keeps the --tg-theme-* variables current), its safe
@@ -131,21 +161,22 @@ html.tg {
   --tg-right: calc(var(--tg-safe-area-inset-right, 0px) + var(--tg-content-safe-area-inset-right, 0px));
 }
 html.tg body { padding: var(--tg-top) var(--tg-right) 0 var(--tg-left); }
-html.tg nav { top: var(--tg-top); box-shadow: 0 calc(-1 * var(--tg-top)) 0 var(--bg); } /* covers the inset above the stuck tabs */
+html.tg .tabbar { padding-bottom: calc(6px + var(--tg-bottom)); }
+html.tg .savebar { bottom: calc(66px + var(--tg-bottom)); }
+html.tg main { padding-bottom: calc(96px + var(--tg-bottom)); }
 html.tg dialog { padding-bottom: calc(20px + var(--tg-bottom)); }
-html.tg #toast { bottom: calc(16px + var(--tg-bottom)); }
+html.tg #toast { bottom: calc(80px + var(--tg-bottom)); }
 </style>
 </head>
 <body>
 <div class="wrap">
   <section id="signin" class="signin" hidden>
     <h1>Booked</h1>
-    <p class="tg-only">Booked couldn't open your dashboard.</p>
     <p id="signin-err" class="err" hidden></p>
-    <p class="web-only">Sign in with the Telegram account your business uses. The Booked bot sends you a link; tap it and you're in.</p>
+    <p class="web-only" id="signin-help">Sign in with the Telegram account your business uses. The Booked bot sends you a link; tap it and you're in.</p>
     <a id="tg-signin" class="btn primary full web-only" href="https://t.me/bookedhelperbot?start=admin" style="display:grid;place-items:center;text-decoration:none">Sign in with Telegram</a>
-    <p class="web-only"><small style="color:var(--muted)">Or send <b>/admin</b> to the bot yourself. The link works once, for 10 minutes.</small></p>
-    <button type="button" class="btn primary full tg-only" id="retry">Retry</button>
+    <p class="web-only"><small class="muted">Or send <b>/admin</b> to the bot yourself. The link works once, for 10 minutes.</small></p>
+    <button type="button" class="btn primary full" id="retry" hidden>Try again</button>
   </section>
   <script>
     // The bot's name comes from the server, so a renamed bot still gets the right link.
@@ -154,15 +185,36 @@ html.tg #toast { bottom: calc(16px + var(--tg-bottom)); }
 
   <div id="app" hidden>
     <header><small>Booked</small><h1 id="biz"></h1></header>
-    <nav>
-      <div class="tabs" role="tablist">
-        <button role="tab" data-tab="schedule" aria-selected="true">Schedule</button>
-        <button role="tab" data-tab="requests" aria-selected="false">Requests</button>
-        <button role="tab" data-tab="settings" aria-selected="false">Settings</button>
-      </div>
-    </nav>
 
-    <main>
+    <!-- A new business: what Booked can't guess, before anything else. -->
+    <section id="setup" hidden>
+      <div class="stack">
+        <p class="banner"><b>Set up Booked first.</b> Booked can't guess your hours, how long an appointment takes or your prices. Your glasses start once this is saved.</p>
+        <form id="setupform">
+          <div class="card stack">
+            <div class="step"><span class="n">1</span><div><h3>When are you open?</h3><p class="hint">Pick the closest, then adjust.</p></div></div>
+            <div class="chips" id="presets">
+              <button type="button" data-days="1,2,3,4,5" data-open="540" data-close="1080">Mon–Fri 9–6</button>
+              <button type="button" data-days="1,2,3,4,5,6" data-open="540" data-close="1140">Mon–Sat 9–7</button>
+              <button type="button" data-days="0,1,2,3,4,5,6" data-open="600" data-close="1200">Every day 10–8</button>
+            </div>
+            <div class="hours"></div>
+          </div>
+          <div class="card stack">
+            <div class="step"><span class="n">2</span><div><h3>How long is an appointment?</h3><p class="hint">The time Booked offers per customer.</p></div></div>
+            <div class="length"></div>
+          </div>
+          <div class="card stack">
+            <div class="step"><span class="n">3</span><div><h3>Prices &amp; info</h3><p class="hint">Optional. Sent word for word when you tap "Send prices &amp; info" on a question.</p></div></div>
+            <textarea name="info" maxlength="600" rows="3" placeholder="Haircut $30 · Fade $35 · Beard trim $15. 12 Main St."></textarea>
+          </div>
+          <label>Business name <input type="text" name="bizname" maxlength="60" required autocomplete="organization"></label>
+          <button class="btn primary full">Save and start Booked</button>
+        </form>
+      </div>
+    </section>
+
+    <main id="tabs-main">
       <section id="schedule">
         <div class="days" id="days"></div>
         <div class="dayhead"><h2 id="dayname"></h2><span class="muted" id="dayhours"></span></div>
@@ -174,26 +226,46 @@ html.tg #toast { bottom: calc(16px + var(--tg-bottom)); }
       </section>
 
       <section id="requests" hidden>
-        <p class="muted">Messages waiting for you. Answer them here or on your glasses; each reply waits 5 seconds so you can undo it.</p>
+        <p class="muted small" style="margin-bottom:12px">Answer here or on your glasses. Every reply waits 5 seconds so you can undo it.</p>
         <div class="list" id="reqs"></div>
+        <details class="later" id="laterbox" hidden><summary id="latersum"></summary><div class="list" id="later"></div></details>
       </section>
 
       <section id="settings" hidden>
         <form id="form">
-          <label>Business name <input type="text" name="bizname" maxlength="60" required autocomplete="organization"></label>
-          <label>Appointment length (minutes) <input type="number" name="slotMin" min="5" max="480" step="5" required inputmode="numeric"></label>
-          <label>Prices &amp; info <textarea name="info" maxlength="600" rows="4" placeholder="Haircut $30 · Fade $35 · Beard trim $15. 12 Main St."></textarea>
-            <small class="muted" style="font-weight:400">Sent word for word when you tap "Send prices &amp; info" on a question.</small></label>
-          <div>
-            <div style="font-weight:600;font-size:15px;margin-bottom:6px">Opening hours</div>
-            <div class="hours" id="hours"></div>
+          <div class="card stack">
+            <h3>Business</h3>
+            <label>Name <input type="text" name="bizname" maxlength="60" required autocomplete="organization"></label>
           </div>
-          <button class="btn primary full">Save</button>
+          <div class="card stack">
+            <h3>Opening hours</h3>
+            <div class="hours"></div>
+          </div>
+          <div class="card stack">
+            <h3>Appointment length</h3>
+            <div class="length"></div>
+          </div>
+          <div class="card stack">
+            <h3>Prices &amp; info</h3>
+            <textarea name="info" maxlength="600" rows="4" placeholder="Haircut $30 · Fade $35 · Beard trim $15. 12 Main St."></textarea>
+            <p class="hint">Sent word for word when you tap "Send prices &amp; info" on a question.</p>
+          </div>
           <button class="btn full" type="button" id="logout">Sign out</button>
           <a href="/privacy" target="_blank" style="color:var(--muted);text-align:center;padding:12px">Privacy policy</a>
         </form>
       </section>
     </main>
+
+    <div class="savebar" id="savebar" hidden><div class="in"><span>Unsaved changes</span>
+      <button type="button" class="btn" id="discard">Discard</button><button type="button" class="btn primary" id="save">Save</button></div></div>
+
+    <nav class="tabbar" id="tabbar">
+      <div class="tabs" role="tablist">
+        <button role="tab" data-tab="schedule" aria-selected="true">Schedule</button>
+        <button role="tab" data-tab="requests" aria-selected="false">Requests<span class="count" id="count" hidden></span></button>
+        <button role="tab" data-tab="settings" aria-selected="false">Settings</button>
+      </div>
+    </nav>
   </div>
 </div>
 
@@ -206,9 +278,11 @@ html.tg #toast { bottom: calc(16px + var(--tg-bottom)); }
 const TG = window.Telegram?.WebApp?.initData ? window.Telegram.WebApp : null // null in a normal browser
 let SID = sessionStorage.getItem('booked_sid') || '' // Mini App session (cookies may be blocked inside Telegram)
 const WEEK = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-const ORDER = [1, 2, 3, 4, 5, 6, 0] // hours listed Monday first
+const ORDER = [1, 2, 3, 4, 5, 6, 0] // days listed Monday first
+const LENGTHS = [15, 30, 45, 60, 90]
 let S = null // state from the server
 let day = 0 // index into S.days
+let dirty = false // settings edited but not saved: a reload or tab switch keeps them
 const $ = s => document.querySelector(s)
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
 
@@ -229,11 +303,13 @@ async function api(path, body) {
   return j
 }
 
-function signedOut(err) {
+// Signed out, or the dashboard couldn't load: never a blank page.
+function signedOut(err, canRetry = false) {
   $('#app').hidden = true
   $('#signin').hidden = false
   $('#signin-err').hidden = !err || err === 'Signed out'
-  $('#signin-err').textContent = err
+  $('#signin-err').textContent = err || ''
+  $('#retry').hidden = !(TG || canRetry)
 }
 
 async function load() {
@@ -241,10 +317,124 @@ async function load() {
   $('#signin').hidden = true
   $('#app').hidden = false
   $('#biz').textContent = S.name
+  // A new business sees only the setup until it's saved.
+  $('#setup').hidden = !S.setupNeeded
+  $('#tabs-main').hidden = $('#tabbar').hidden = !!S.setupNeeded
+  if (S.setupNeeded) return renderSetup()
   renderDays()
   renderDay()
   renderReqs()
+  if (!dirty) renderSettings()
 }
+
+// ---------- Hours and length: shared by the setup and Settings ----------
+
+// One time span for every open day, or a span per day when "different hours" is on.
+function hoursEditor(root, week) {
+  const open = ORDER.filter(d => week[d])
+  const first = week[open[0] ?? 1] ?? { open: 540, close: 1140 }
+  const differ = open.some(d => week[d].open !== first.open || week[d].close !== first.close)
+  root.innerHTML = `
+    <div class="chips" data-days aria-label="Open days">${ORDER.map(d => `<button type="button" data-d="${d}" aria-pressed="${!!week[d]}">${WEEK[d]}</button>`).join('')}</div>
+    <div class="span" data-same><input type="time" step="300" value="${toInput(first.open)}" aria-label="Opens"><span class="muted">to</span><input type="time" step="300" value="${toInput(first.close)}" aria-label="Closes"></div>
+    <div class="perday" data-perday></div>
+    <label class="check"><input type="checkbox" data-differ ${differ ? 'checked' : ''}> Different hours on some days</label>`
+  const perday = root.querySelector('[data-perday]')
+  const drawPerDay = () => {
+    const keep = readHours(root)
+    const same = root.querySelectorAll('[data-same] input')
+    perday.innerHTML = ORDER.filter(d => root.querySelector(`[data-d="${d}"]`).getAttribute('aria-pressed') === 'true').map(d => {
+      const h = keep[d] ?? week[d] ?? { open: fromInput(same[0].value), close: fromInput(same[1].value) }
+      return `<div class="d" data-row="${d}"><span>${WEEK[d]}</span><div class="span"><input type="time" step="300" value="${toInput(h.open)}" aria-label="${WEEK[d]} opens"><span class="muted">to</span><input type="time" step="300" value="${toInput(h.close)}" aria-label="${WEEK[d]} closes"></div></div>`
+    }).join('')
+  }
+  const show = () => {
+    const on = root.querySelector('[data-differ]').checked
+    root.querySelector('[data-same]').hidden = on
+    perday.hidden = !on
+  }
+  root.querySelector('[data-days]').addEventListener('click', e => {
+    const b = e.target.closest('button')
+    if (!b) return
+    b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true')
+    drawPerDay()
+    changed()
+  })
+  root.querySelector('[data-differ]').addEventListener('change', () => (drawPerDay(), show()))
+  drawPerDay()
+  show()
+}
+
+// Seven entries, Sunday first: { open, close } in minutes, or null when closed.
+function readHours(root) {
+  const week = Array(7).fill(null)
+  const differ = root.querySelector('[data-differ]')?.checked
+  const same = root.querySelectorAll('[data-same] input')
+  for (const b of root.querySelectorAll('[data-days] button')) {
+    if (b.getAttribute('aria-pressed') !== 'true') continue
+    const d = Number(b.dataset.d)
+    const row = root.querySelector(`[data-row="${d}"]`)
+    const [o, c] = differ && row ? row.querySelectorAll('input') : same
+    week[d] = { open: fromInput(o.value), close: fromInput(c.value) }
+  }
+  return week
+}
+
+function lengthEditor(root, value) {
+  const other = !LENGTHS.includes(value)
+  root.innerHTML = `<div class="chips">${LENGTHS.map(m => `<button type="button" data-m="${m}" aria-pressed="${m === value}">${m} min</button>`).join('')}
+    <button type="button" data-m="other" aria-pressed="${other}">Other</button></div>
+    <label ${other ? '' : 'hidden'}>Minutes <input type="number" name="len" min="5" max="480" step="5" value="${value}" inputmode="numeric"></label>`
+  const input = root.querySelector('input')
+  root.querySelector('.chips').addEventListener('click', e => {
+    const b = e.target.closest('button')
+    if (!b) return
+    root.querySelectorAll('.chips button').forEach(x => x.setAttribute('aria-pressed', x === b))
+    root.querySelector('label').hidden = b.dataset.m !== 'other'
+    if (b.dataset.m !== 'other') input.value = b.dataset.m
+    changed()
+  })
+}
+const readLength = root => Number(root.querySelector('input[name=len]').value)
+
+async function saveSettings(form, btn) {
+  btn.disabled = true
+  try {
+    const r = await api('/api/admin/settings', { name: form.bizname.value, slotMin: readLength(form.querySelector('.length')), info: form.info.value, week: readHours(form.querySelector('.hours')) })
+    dirty = false
+    $('#savebar').hidden = true
+    document.body.classList.remove('unsaved')
+    tgUi?.haptic('success')
+    toast(S.setupNeeded ? 'Saved. Your glasses are ready.' : r.toast)
+    await load()
+  } catch (err) {
+    tgUi?.haptic('error')
+    toast(err.message, 5000)
+  } finally {
+    btn.disabled = false
+  }
+}
+
+// ---------- First-run setup ----------
+
+function renderSetup() {
+  const f = $('#setupform')
+  f.bizname.value = S.name
+  hoursEditor(f.querySelector('.hours'), S.week)
+  lengthEditor(f.querySelector('.length'), S.slotMin)
+  f.info.value = S.info
+}
+$('#presets').addEventListener('click', e => {
+  const b = e.target.closest('button')
+  if (!b) return
+  const days = b.dataset.days.split(',').map(Number)
+  hoursEditor($('#setupform .hours'), Array.from({ length: 7 }, (_, d) => (days.includes(d) ? { open: Number(b.dataset.open), close: Number(b.dataset.close) } : null)))
+  $('#presets').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b))
+})
+$('#setupform').addEventListener('submit', e => {
+  e.preventDefault()
+  saveSettings(e.target, e.submitter || e.target.querySelector('.btn.primary'))
+})
 
 // ---------- Schedule ----------
 
@@ -252,7 +442,7 @@ const onDay = i => S.appts.filter(a => a.start < S.days[i + 1].t && a.end > S.da
 
 function renderDays() {
   $('#days').innerHTML = S.days.slice(0, 14).map((d, i) =>
-    `<button data-i="${i}" aria-pressed="${i === day}" class="${onDay(i).some(a => !a.block) ? 'has' : ''}" aria-label="${esc(dayLong(d.t))}">
+    `<button data-i="${i}" aria-pressed="${i === day}" class="${onDay(i).some(a => !a.block) ? 'has' : ''} ${S.week[d.wd] ? '' : 'closed'}" aria-label="${esc(dayLong(d.t))}${S.week[d.wd] ? '' : ', closed'}">
       ${i === 0 ? 'Today' : WEEK[d.wd]}<b>${fmt(d.t, { day: 'numeric' })}</b></button>`).join('')
 }
 
@@ -263,10 +453,14 @@ function renderDay() {
   $('#dayhours').textContent = h ? `Open ${mm(h.open)} – ${mm(h.close)}` : 'Closed'
   const items = onDay(day)
   $('#list').innerHTML = items.length
-    ? items.map(a => `<button class="item ${a.block ? 'block' : ''} ${a.end < S.now ? 'past' : ''}" data-id="${esc(a.id)}">
+    ? items.map(a => {
+        const now = a.start <= S.now && a.end > S.now
+        const how = a.block ? 'Blocked' : a.chat ? `${len(a)} min · Telegram` : `${len(a)} min · added by you`
+        return `<button class="item ${a.block ? 'block' : ''} ${now ? 'now' : ''} ${a.end < S.now ? 'past' : ''}" data-id="${esc(a.id)}">
         <time>${len(a) >= 1380 ? 'All day' : `${hm(a.start)}<span>${hm(a.end)}</span>`}</time>
-        <span class="who">${esc(a.name)}<small>${a.start <= S.now && a.end > S.now ? 'Now · ' : ''}${a.block ? 'Blocked' : a.chat ? `${len(a)} min · Telegram` : `${len(a)} min · added by you`}</small></span>
-      </button>`).join('')
+        <span class="who">${esc(a.name)}<small>${now ? 'Now · ' : ''}${how}</small>${a.asked ? `<small class="asked">Asked to move to ${esc(hm(a.asked))} · waiting</small>` : ''}</span>
+      </button>`
+      }).join('')
     : `<p class="empty">${h ? 'Nothing booked yet.' : 'Closed. Nothing booked.'}</p>`
   document.querySelectorAll('#days button')[day]?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
@@ -323,8 +517,11 @@ function picker(root, opts) {
     const length = opts.len()
     if (!(length >= 5)) return (chips.innerHTML = '')
     const { slots } = await api(`/api/admin/slots?day=${S.days[sel.value].t}&len=${length}${opts.skip ? `&skip=${encodeURIComponent(opts.skip)}` : ''}`)
-    chips.innerHTML = slots.length
-      ? slots.map(m => `<button type="button" data-m="${m}" aria-pressed="${fromInput(time.value) === m}">${mm(m)}</button>`).join('')
+    const t0 = S.days[sel.value].t
+    const own = opts.own ? opts.own() : NaN
+    const free = slots.filter(m => !(t0 + m * 60000 === own)) // never the booking's own time
+    chips.innerHTML = free.length
+      ? free.map(m => `<button type="button" data-m="${m}" aria-pressed="${fromInput(time.value) === m}">${mm(m)}</button>`).join('')
       : '<span class="muted">No free times that day. Pick a time below.</span>'
   }
   chips.addEventListener('click', e => {
@@ -338,7 +535,7 @@ function picker(root, opts) {
   refresh().catch(e => (chips.innerHTML = `<span class="err">${esc(e.message)}</span>`))
   return { refresh, value: () => ({ day: S.days[sel.value].t, min: fromInput(time.value) }) }
 }
-const pickerHtml = `<div class="chips" aria-label="Free times"></div><label>Time <input type="time" name="time" step="300" required></label>`
+const pickerHtml = `<div class="chips grid" aria-label="Free times"></div><label>Time <input type="time" name="time" step="300" required></label>`
 
 // Runs a sheet action: closes the sheet and shows the result, or the error inside the sheet.
 async function run(btn, path, body) {
@@ -376,36 +573,56 @@ function twoTap(btn, label, go) {
   }
 }
 
-// Telegram lets Booked write to a customer only within 24 h of their last message, so past that the box is off.
-const notifyBox = (a, on) => !a.chat ? '' : `<label class="check"><input type="checkbox" name="notify" ${a.reach === 'ok' ? (on ? 'checked' : '') : 'disabled'}> Message ${esc(a.name)} on Telegram</label>
-  ${a.reach === 'old' ? `<p class="muted" style="margin:-8px 0 0">No message from ${esc(a.name)} in 24 h, so Telegram won't let Booked write. Text them yourself.</p>` : ''}`
-
+// The same actions as the glasses: Booked messages the customer only when Telegram lets it
+// (a chat with a message from them in the last 24 h); otherwise the change is yours to tell them.
 function openAppt(a) {
   if (!a) return
   const when = `${dayLong(a.start)} · ${hm(a.start)} – ${hm(a.end)}`
-  openSheet(a.name, when, `
-    ${notifyBox(a, true)}
-    <button class="btn full" id="move">Move to another time</button>
-    <button class="btn danger full" id="cancel">${a.block ? 'Remove blocked time' : 'Cancel booking'}</button>`)
-  const notify = () => !!sheet.querySelector('[name=notify]')?.checked
-  sheet.querySelector('#move').onclick = () => openMove(a, notify())
-  twoTap(sheet.querySelector('#cancel'), a.block ? 'Tap again to remove' : 'Tap again to cancel', () =>
-    run(sheet.querySelector('#cancel'), '/api/admin/cancel', { id: a.id, notify: notify() }))
+  if (a.block) {
+    openSheet(a.name, when, `<button class="btn danger full" id="cancel">Remove blocked time</button>`)
+    return twoTap(sheet.querySelector('#cancel'), 'Tap again to remove', () => run(sheet.querySelector('#cancel'), '/api/admin/cancel', { id: a.id }))
+  }
+  const reach = a.chat && a.reach === 'ok'
+  const why = !a.chat ? `${a.name} has no Telegram chat (added by you), so Booked can't message them.` : `No message from ${a.name} in 24 h, so Telegram won't let Booked write. Text them yourself.`
+  const late = a.end > S.now && a.start < S.now + 24 * 3600000
+  openSheet(a.name, when, reach
+    ? `${a.asked ? `<p class="banner">Asked to move to ${esc(hm(a.asked))}. Waiting for their answer.</p>` : ''}
+      <button class="btn primary full" id="move">Ask to move…</button>
+      ${late ? `<div><h3>Tell them you're running late</h3><div class="chips" id="late">${[5, 10, 15].map(m => `<button type="button" data-min="${m}">${m} min</button>`).join('')}</div></div>` : ''}
+      <button class="btn danger full" id="cancel">Cancel and tell them</button>`
+    : `<p class="muted">${esc(why)}</p>
+      <button class="btn full" id="move">Move (send nothing)</button>
+      <button class="btn danger full" id="cancel">Cancel (send nothing)</button>`)
+  sheet.querySelector('#move').onclick = () => openMove(a, reach)
+  sheet.querySelector('#late')?.addEventListener('click', e => {
+    const b = e.target.closest('button')
+    if (b) run(b, '/api/admin/late', { id: a.id, minutes: Number(b.dataset.min) })
+  })
+  twoTap(sheet.querySelector('#cancel'), 'Tap again to cancel', () => run(sheet.querySelector('#cancel'), '/api/admin/cancel', { id: a.id, notify: reach }))
 }
 
-function openMove(a, notify) {
+// Reachable: ask them first, like the glasses (they answer yes or another time), or move now and tell them.
+function openMove(a, reach) {
   const i = S.days.findIndex((d, k) => k < 14 && a.start < S.days[k + 1].t)
-  openSheet(`Move ${a.name}`, `Now ${dayLong(a.start)} at ${hm(a.start)} · ${len(a)} min`, `
+  openSheet(reach ? `Ask ${a.name} to move` : `Move ${a.name}`, `Now ${dayLong(a.start)} at ${hm(a.start)} · ${len(a)} min`, `
     ${daySelect(Math.max(0, i))}${pickerHtml}
-    ${notifyBox(a, notify)}
-    <button class="btn primary full" id="go">Move</button>`)
+    ${reach ? `<button class="btn primary full" id="ask">Ask them</button><button class="btn full" id="go">Move now and tell them</button>` : `<button class="btn primary full" id="go">Move</button>`}`)
   sheetBack = () => openAppt(a)
-  const p = picker(sheet, { len: () => len(a), skip: a.id })
+  const p = picker(sheet, { len: () => len(a), skip: a.id, own: () => a.start })
+  const pick = () => {
+    const v = p.value()
+    if (isNaN(v.min)) return sheet.querySelector('[name=time]').reportValidity(), null
+    return v
+  }
+  const ask = sheet.querySelector('#ask')
+  if (ask) ask.onclick = () => {
+    const v = pick()
+    if (v) run(ask, '/api/admin/ask', { id: a.id, ...v })
+  }
   const go = sheet.querySelector('#go')
   go.onclick = () => {
-    const v = p.value()
-    if (isNaN(v.min)) return sheet.querySelector('[name=time]').reportValidity()
-    run(go, '/api/admin/move', { id: a.id, ...v, notify: !!sheet.querySelector('[name=notify]')?.checked })
+    const v = pick()
+    if (v) run(go, '/api/admin/move', { id: a.id, ...v, notify: reach })
   }
 }
 
@@ -450,83 +667,99 @@ $('#block').onclick = () => {
 
 // ---------- Requests ----------
 
-const INTENT = { book: 'Wants to book', move: 'Wants to move', cancel: 'Wants to cancel', other: 'Question' }
 const ago = t => {
   const m = Math.round((S.now - t) / 60000)
   return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`
 }
+const TAIL = ['busy', 'later', 'skip'] // the rows every card ends with, shown small
 
-// The same options as the glasses card, through the same server path.
-function renderReqs() {
-  const n = S.reqs.length
-  document.querySelector('[data-tab=requests]').textContent = n ? `Requests (${n})` : 'Requests'
-  $('#reqs').innerHTML = n
-    ? S.reqs.map(r => `<div class="card req">
-        <div class="top"><b>${esc(r.name)}</b><span class="muted">${ago(r.at)}</span></div>
-        <q>${esc(r.full)}</q>
-        ${r.gist && r.gist !== r.full ? `<span class="muted">${esc(r.gist)}</span>` : ''}
-        <div><span class="badge">${INTENT[r.intent] || 'Message'}</span></div>
-        ${r.note ? `<span class="muted">${esc(r.note)}</span>` : ''}
-        ${r.snooze ? `<span class="muted">Back on your glasses at ${esc(hm(r.snooze))}</span>` : ''}
-        <div class="opts">${[...r.options, { id: 'skip', label: 'Dismiss, no message' }].map(o =>
-          `<button class="btn" data-id="${esc(r.id)}" data-opt="${esc(o.id)}">${esc(o.label)}</button>`).join('')}</div>
-      </div>`).join('')
-    : '<p class="empty">No messages waiting.</p>'
+// The same options as the glasses card, through the same server path: the answers as buttons,
+// then Busy, Remind me and Clear on one line.
+function reqCard(r) {
+  const answers = r.options.filter(o => !TAIL.includes(o.id))
+  const tail = r.options.filter(o => TAIL.includes(o.id))
+  return `<div class="card req">
+    <div class="top"><b>${esc(r.name)}</b><span class="muted small">${ago(r.at)}</span></div>
+    <q dir="auto">${esc(r.full)}</q>
+    ${r.gist && r.gist !== r.full ? `<span class="note">${esc(r.gist)}</span>` : ''}
+    ${r.note ? `<span class="note">${esc(r.note)}</span>` : ''}
+    ${r.snooze ? `<span class="note">Back on your glasses at ${esc(hm(r.snooze))}</span>` : ''}
+    ${answers.length ? `<div class="answers">${answers.map(o => `<button class="btn ${o.id.startsWith('ask:') ? 'ask' : ''}" data-id="${esc(r.id)}" data-opt="${esc(o.id)}">${esc(o.label)}</button>`).join('')}</div>` : ''}
+    <div class="tail">${tail.map(o => `<button class="linkbtn" data-id="${esc(r.id)}" data-opt="${esc(o.id)}">${esc(o.label)}</button>`).join('')}</div>
+  </div>`
 }
-$('#reqs').addEventListener('click', async e => {
-  const b = e.target.closest('button[data-opt]')
-  if (!b) return
+
+function renderReqs() {
+  // Waiting now, as on the glasses; snoozed and too-old ones go under Later.
+  const now = S.reqs.filter(r => !r.snooze && !r.old)
+  const later = S.reqs.filter(r => r.snooze || r.old)
+  $('#count').hidden = !now.length
+  $('#count').textContent = now.length
+  $('#reqs').innerHTML = now.length ? now.map(reqCard).join('') : '<p class="empty">No messages waiting.</p>'
+  $('#laterbox').hidden = !later.length
+  $('#latersum').textContent = `Later (${later.length})`
+  $('#later').innerHTML = later.map(reqCard).join('')
+}
+
+async function choose(b) {
   b.disabled = true
   try {
+    if (b.dataset.opt === 'more') return await openMore(b.dataset.id)
     const r = await api('/api/admin/act', { id: b.dataset.id, option: b.dataset.opt })
+    if (sheet.open) sheet.close()
     if (r.pending) undoToast(r.pending)
     else toast(r.toast)
     await load()
   } catch (err) {
-    b.disabled = false
     toast(err.message)
+  } finally {
+    b.disabled = false
   }
+}
+for (const id of ['#reqs', '#later']) $(id).addEventListener('click', e => {
+  const b = e.target.closest('button[data-opt]')
+  if (b) choose(b)
 })
+
+// More times: other free times for a request, nearest first, as on the glasses.
+async function openMore(reqId) {
+  const r = S.reqs.find(x => x.id === reqId)
+  const { times } = await api(`/api/admin/more?id=${encodeURIComponent(reqId)}`)
+  openSheet(`More times for ${r?.name ?? ''}`, '"Ask for" sends them the time to say yes to; "Book" books it.', times.length
+    ? `<div class="answers">${times.map(o => `<button class="btn ${o.id.startsWith('ask:') ? 'ask' : ''}" data-id="${esc(reqId)}" data-opt="${esc(o.id)}">${esc(o.label)}</button>`).join('')}</div>`
+    : '<p class="muted">No other free times in the next week.</p>')
+  sheet.querySelector('.answers')?.addEventListener('click', e => {
+    const b = e.target.closest('button[data-opt]')
+    if (b) choose(b)
+  })
+}
 
 // ---------- Settings ----------
 
 function renderSettings() {
   const f = $('#form')
   f.bizname.value = S.name
-  f.slotMin.value = S.slotMin
   f.info.value = S.info
-  $('#hours').innerHTML = ORDER.map(d => {
-    const h = S.week[d]
-    return `<div class="hour" data-d="${d}">
-      <label class="check"><input type="checkbox" ${h ? 'checked' : ''} aria-label="Open on ${WEEK[d]}"> ${WEEK[d]}</label>
-      <div class="times" ${h ? '' : 'hidden'}><input type="time" step="300" value="${toInput(h ? h.open : 540)}" aria-label="${WEEK[d]} opens">
-        <span class="muted">to</span><input type="time" step="300" value="${toInput(h ? h.close : 1140)}" aria-label="${WEEK[d]} closes"></div>
-      <span class="closed" ${h ? 'hidden' : ''}>Closed</span>
-    </div>`
-  }).join('')
+  hoursEditor(f.querySelector('.hours'), S.week)
+  lengthEditor(f.querySelector('.length'), S.slotMin)
 }
-$('#hours').addEventListener('change', e => {
-  if (e.target.type !== 'checkbox') return
-  const row = e.target.closest('.hour')
-  row.querySelector('.times').hidden = !e.target.checked
-  row.querySelector('.closed').hidden = e.target.checked
-})
-$('#form').addEventListener('submit', async e => {
-  e.preventDefault()
-  const f = e.target
-  const week = Array(7).fill(null)
-  for (const row of document.querySelectorAll('.hour')) {
-    const [on, open, close] = row.querySelectorAll('input')
-    if (on.checked) week[row.dataset.d] = { open: fromInput(open.value), close: fromInput(close.value) }
-  }
-  try {
-    toast((await api('/api/admin/settings', { name: f.bizname.value, slotMin: Number(f.slotMin.value), info: f.info.value, week })).toast)
-    await load()
-    renderSettings()
-  } catch (err) {
-    toast(err.message)
-  }
-})
+// Any edit shows the save bar; switching tabs or a background reload keeps the edits.
+function changed() {
+  if (S?.setupNeeded) return
+  dirty = true
+  $('#savebar').hidden = $('#settings').hidden
+  document.body.classList.toggle('unsaved', !$('#savebar').hidden)
+}
+$('#form').addEventListener('input', changed)
+$('#form').addEventListener('change', changed)
+$('#form').addEventListener('submit', e => e.preventDefault())
+$('#save').onclick = () => saveSettings($('#form'), $('#save'))
+$('#discard').onclick = () => {
+  dirty = false
+  $('#savebar').hidden = true
+  document.body.classList.remove('unsaved')
+  renderSettings()
+}
 $('#logout').onclick = async () => {
   await api('/api/admin/logout', {}).catch(() => {})
   SID = ''
@@ -536,14 +769,16 @@ $('#logout').onclick = async () => {
 
 // ---------- Tabs, toasts, start ----------
 
-document.querySelector('.tabs').addEventListener('click', e => {
-  const b = e.target.closest('button')
+$('#tabbar').addEventListener('click', e => {
+  const b = e.target.closest('button[data-tab]')
   if (!b) return
-  for (const t of document.querySelectorAll('.tabs button')) {
+  for (const t of document.querySelectorAll('#tabbar button[data-tab]')) {
     t.setAttribute('aria-selected', t === b)
     $('#' + t.dataset.tab).hidden = t !== b
   }
-  if (b.dataset.tab === 'settings') renderSettings()
+  $('#savebar').hidden = !(dirty && b.dataset.tab === 'settings')
+  document.body.classList.toggle('unsaved', !$('#savebar').hidden)
+  scrollTo(0, 0)
 })
 
 let toastTimer
@@ -576,6 +811,7 @@ function undoToast(p) {
     clearInterval(toastTimer)
     tgUi?.haptic('undo')
     toast((await api('/api/admin/undo', { id: p.id })).toast)
+    await load()
   }
   el.hidden = false
   tick()
@@ -598,12 +834,11 @@ const tgUi = TG && (() => {
     // Android's back key and Telegram's Back step back through sheets instead of closing Booked.
     TG.BackButton.onClick(() => (sheetBack ? sheetBack() : sheet.close()))
   }
-  if (at('7.10')) TG.setBottomBarColor('secondary_bg_color')
+  if (at('7.10')) TG.setBottomBarColor('bg_color')
   sheet.addEventListener('close', () => {
     if (at('6.1')) TG.BackButton.hide()
     if (at('7.7')) TG.enableVerticalSwipes()
   })
-  $('#retry').onclick = () => start()
   return {
     sheetOpened() {
       if (at('6.1')) TG.BackButton.show()
@@ -616,6 +851,7 @@ const tgUi = TG && (() => {
     },
   }
 })()
+$('#retry').onclick = () => start()
 
 async function start() {
   if (TG) {
@@ -638,10 +874,11 @@ async function start() {
       return signedOut(e.message)
     }
   }
-  await load().catch(() => {})
+  // A failed load says why and offers to try again, instead of a blank page.
+  await load().catch(e => !$('#signin').hidden || signedOut(e instanceof TypeError ? 'No connection to Booked.' : e.message, true))
 }
 start()
-setInterval(() => document.visibilityState === 'visible' && !sheet.open && load().catch(() => {}), 30000)
+setInterval(() => document.visibilityState === 'visible' && !sheet.open && S && load().catch(() => {}), 30000)
 document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && S && load().catch(() => {}))
 </script>
 </body>

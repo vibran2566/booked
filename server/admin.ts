@@ -21,6 +21,8 @@ type Deps = {
   reach: (a: Appt) => Reach // whether Booked can message this booking's customer now
   cards: (ownerId: number) => object[] // the waiting requests with the glasses card's options
   choose: (ownerId: number, reqId: string, option: string) => Promise<object> // picks one, as the glasses do
+  more: (ownerId: number, reqId: string) => Promise<object> // More times for a card, as on the glasses
+  appt: (ownerId: number, action: string, b: object) => Promise<object> // the glasses' schedule actions: propose (ask to move), late
 }
 
 const MIN = 60_000
@@ -184,14 +186,19 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, url: U
       appts: db.appts
         .filter(a => a.ownerId === ownerId && a.status === 'booked' && a.end > days[0] && a.start < days[14])
         .sort((x, y) => x.start - y.start)
-        .map(a => ({ id: a.id, name: a.name, start: a.start, end: a.end, block: a.kind === 'block', chat: !!a.chatId, reach: deps.reach(a) })),
+        .map(a => ({ id: a.id, name: a.name, start: a.start, end: a.end, block: a.kind === 'block', chat: !!a.chatId, reach: deps.reach(a), asked: a.proposed && a.proposed.start > now ? a.proposed.start : undefined })),
       reqs: deps.cards(ownerId),
       info: biz.info ?? '',
       notice: deps.notices.get(ownerId),
+      setupNeeded: !!biz.setupNeeded,
     })
   }
 
   if (path === '/api/admin/act' && post) return json(res, 200, await deps.choose(ownerId, String(b.id), String(b.option)))
+  if (path === '/api/admin/more') return json(res, 200, await deps.more(ownerId, String(url.searchParams.get('id'))))
+  // Ask a customer to move (they answer yes or another time), or tell them you're running late: as on the glasses.
+  if (path === '/api/admin/ask' && post) return json(res, 200, await deps.appt(ownerId, 'propose', { id: b.id, start: startAt(b.day, b.min), any: true }))
+  if (path === '/api/admin/late' && post) return json(res, 200, await deps.appt(ownerId, 'late', { id: b.id, minutes: b.minutes }))
 
   if (path === '/api/admin/settings' && post) {
     const name = str(b.name, 60, 'name')

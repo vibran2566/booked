@@ -1061,7 +1061,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (url.pathname === '/privacy') return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(await readFile('web/privacy.html'))
-    if (url.pathname === '/admin' || url.pathname.startsWith('/api/admin/')) return admin(req, res, url, { busyTimes, send, hold, undo, notices, reach: reachOf, cards, choose })
+    if (url.pathname === '/admin' || url.pathname.startsWith('/api/admin/')) return admin(req, res, url, { busyTimes, send, hold, undo, notices, reach: reachOf, cards, choose, more: moreTimes, appt: apptAction })
     if (!url.pathname.startsWith('/api/')) return serveApp(url.pathname, res)
 
     const ownerId = db.devices[(req.headers.authorization ?? '').replace(/^Bearer /, '')]
