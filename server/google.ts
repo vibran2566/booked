@@ -18,7 +18,9 @@ const client = (() => {
 })()
 
 export const googleReady = !!client
-const redirectUri = () => process.env.GOOGLE_REDIRECT_URI ?? client!.redirect_uris[0]
+// Back to this server's public address, so it works from a phone; the client file's first URI
+// (often localhost) only when there is no public address. Must be listed on the Google OAuth client.
+const redirectUri = () => process.env.GOOGLE_REDIRECT_URI ?? (process.env.PUBLIC_URL ? `${process.env.PUBLIC_URL.replace(/\/$/, '')}/oauth/callback` : client!.redirect_uris[0])
 
 export function authUrl(ownerId: number): string {
   const state = crypto.randomUUID()
