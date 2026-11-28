@@ -288,7 +288,14 @@ const dashButton = (biz: Biz) => (miniApp() && glassesLinked(biz) ? { reply_mark
 async function setupDone(biz: Biz) {
   const chats = biz.connId
     ? 'Customers who message you on Telegram now show up on your glasses.'
-    : `Optional: let Booked answer your Telegram chats too (needs Telegram Premium): Settings → Telegram Business → Chatbots → add @${botName}, then in Exclude pick "My contacts". No Premium? Customers can book through this link: https://t.me/${botName}?start=b${biz.ownerId}`
+    : [
+        'Next: connect your customers, so their Telegram messages reach your glasses.',
+        '1. Telegram → Settings → Telegram Business → Chatbots (needs Telegram Premium)',
+        `2. Add @${botName}`,
+        '3. Under Exclude, pick "My contacts", so chats with family and friends stay private',
+        '',
+        `No Premium? Share this link instead, and customers book through me: https://t.me/${botName}?start=b${biz.ownerId}`,
+      ].join('\n')
   await tg('sendMessage', { chat_id: biz.ownerId, text: `You're all set ✓ Your glasses are ready.\n\n${chats}` }).catch(e => console.warn('Setup message failed:', e.message))
 }
 
@@ -1077,7 +1084,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (url.pathname === '/privacy') return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(await readFile('web/privacy.html'))
-    if (url.pathname === '/admin' || url.pathname.startsWith('/api/admin/')) return admin(req, res, url, { busyTimes, send, hold, undo, notices, reach: reachOf, cards, choose, more: moreTimes, appt: apptAction, setupDone })
+    if (url.pathname === '/admin' || url.pathname.startsWith('/api/admin/')) return admin(req, res, url, { busyTimes, send, hold, undo, notices, reach: reachOf, cards, choose, more: moreTimes, appt: apptAction, setupDone, bot: () => botName })
     if (!url.pathname.startsWith('/api/')) return serveApp(url.pathname, res)
 
     const ownerId = db.devices[(req.headers.authorization ?? '').replace(/^Bearer /, '')]

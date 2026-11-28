@@ -209,6 +209,9 @@ select { padding-right: 32px; background-image: linear-gradient(45deg, transpare
 .calhelp summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; color: var(--soft); }
 .calhelp ul { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 6px; }
 .calhelp b { display: inline; }
+.steps { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 6px; color: var(--soft); font-size: 14px; }
+.steps b { display: inline; }
+.btn.small { min-height: 28px; padding: 2px 10px; font-size: 13px; vertical-align: middle; }
 .hours { display: grid; gap: 12px; }
 .perday { display: grid; gap: 8px; }
 .hours > .span, .perday { max-width: 520px; }
@@ -412,10 +415,14 @@ html.tg .rail { top: var(--tg-top); height: calc(100vh - var(--tg-top)); }
 
       <!-- Right after the setup is saved: calendars Booked should keep clear of (optional). -->
       <section id="calendars" hidden>
-        <p class="banner"><b>Saved. Your glasses are ready.</b> One more thing, optional: link the calendar you already use, so Booked never offers a time you're busy.</p>
+        <p class="banner"><b>Saved. Your glasses are ready.</b> Now connect your customers, so their messages reach your glasses.</p>
         <div class="panels" style="margin-top:16px">
           <div class="panel wide">
-            <div class="step"><span class="n">4</span><div><h3>Link your calendar</h3><p class="hint">You can do this later in Hours &amp; prices.</p></div></div>
+            <div class="step"><span class="n">4</span><div><h3>Connect your customers</h3><p class="hint">How customer messages reach Booked.</p></div></div>
+            <div id="chatsetup"></div>
+          </div>
+          <div class="panel wide">
+            <div class="step"><span class="n">5</span><div><h3>Link your calendar</h3><p class="hint">Optional. You can do both later in Hours &amp; prices.</p></div></div>
             <div id="calsetup"></div>
           </div>
           <div class="panel wide"><button type="button" class="btn primary full" id="caldone">Done</button></div>
@@ -441,12 +448,16 @@ html.tg .rail { top: var(--tg-top); height: calc(100vh - var(--tg-top)); }
           <button data-view="now" aria-selected="true">Waiting <span class="count" id="n-now"></span></button>
           <button data-view="later" aria-selected="false">Later <span class="count" id="n-later"></span></button>
         </div>
+        <p class="banner" id="chatsbanner" hidden style="margin-bottom:14px"><b>Customer messages don't reach Booked yet.</b> Connect your Telegram chats, or share your booking link. <button type="button" class="btn small" id="chatsgo">Connect</button></p>
         <p class="lead">Answer here or on your glasses. Every reply waits 5 seconds so you can undo it.</p>
         <div class="table" id="reqs"></div>
       </section>
 
       <section id="settings" hidden>
-        <div class="panels" style="margin-bottom:16px"><div class="panel wide"><h3>Calendars</h3><div id="calsettings"></div></div></div>
+        <div class="panels" style="margin-bottom:16px">
+          <div class="panel wide"><h3>Customer messages</h3><div id="chatsettings"></div></div>
+          <div class="panel wide"><h3>Calendars</h3><div id="calsettings"></div></div>
+        </div>
         <form id="form">
           <div class="panels">
             <div class="panel wide"><h3>Opening hours</h3><div class="hours"></div></div>
@@ -482,7 +493,7 @@ let SID = sessionStorage.getItem('booked_sid') || '' // Mini App session (cookie
 const WEEK = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const ORDER = [1, 2, 3, 4, 5, 6, 0] // days listed Monday first
 const LENGTHS = [15, 30, 45, 60, 90]
-const TITLES = { schedule: 'Schedule', requests: 'Requests', settings: 'Hours & prices', calendars: 'Calendars' }
+const TITLES = { schedule: 'Schedule', requests: 'Requests', settings: 'Hours & prices', calendars: 'Almost done' }
 let calStep = false // the setup was just saved: show the calendar step once
 let S = null // state from the server
 let day = 0 // index into S.days
@@ -570,6 +581,7 @@ async function load() {
   setupShown = false
   if (tab === 'setup') tab = calStep ? 'calendars' : 'schedule'
   renderCalendars($('#calsetup'))
+  renderChats($('#chatsetup'))
   renderDays()
   renderDay()
   renderReqs()
@@ -1015,6 +1027,8 @@ function renderReqs() {
   for (const b of document.querySelectorAll('#reqtabs button')) b.setAttribute('aria-selected', b.dataset.view === reqView)
   const list = reqView === 'now' ? now : later
   $('#reqs').innerHTML = list.length ? list.map(reqRow).join('') : `<p class="empty">${reqView === 'now' ? 'No messages waiting.' : 'Nothing put off for later.'}</p>`
+  // Not connected to Telegram chats: say so where the messages would be, with the way to fix it.
+  $('#chatsbanner').hidden = S.chats.connected
 }
 $('#reqtabs').addEventListener('click', e => {
   const b = e.target.closest('button')
@@ -1064,7 +1078,35 @@ function renderSettings() {
   if (d) dirty = true
   $('#savebar').hidden = !(dirty && tab === 'settings')
   renderCalendars($('#calsettings'))
+  renderChats($('#chatsettings'))
 }
+
+// ---------- Customer messages ----------
+// The main way in: Telegram Business, so customers' own chats with the owner reach the glasses.
+// Without Telegram Premium: the booking link, where customers message the bot instead.
+function renderChats(root) {
+  const c = S.chats
+  root.innerHTML = c.connected
+    ? `<div class="calrow"><div><b>Telegram chats</b><p class="hint">${c.canReply ? 'Customers who message you on Telegram show up on your glasses.' : `Connected, but Booked may not reply. In Telegram → Settings → Telegram Business → Chatbots → @${esc(c.bot)}, allow "Reply to messages".`}</p></div>
+        <span class="pill ${c.canReply ? 'pill-good' : 'pill-warn'}">${c.canReply ? 'Connected' : 'Needs a setting'}</span></div>`
+    : `<div class="calrow"><div><b>Answer your Telegram chats</b><p class="hint">Customers keep messaging you as usual; Booked reads it and you answer from your glasses. Needs Telegram Premium.</p>
+        <ol class="steps"><li>In Telegram: Settings → Telegram Business → Chatbots</li>
+          <li>Add <b>@${esc(c.bot)}</b> <button type="button" class="btn small" data-copy="@${esc(c.bot)}">Copy</button></li>
+          <li>Under Exclude, pick "My contacts", so chats with family and friends stay private</li></ol></div></div>
+      <div class="calrow"><div><b>No Telegram Premium?</b><p class="hint">Share your booking link. Customers message the Booked bot instead, and it works the same.</p></div>
+        <div class="icsadd"><input type="text" readonly value="${esc(c.link)}" aria-label="Your booking link"><button type="button" class="btn" data-copy="${esc(c.link)}">Copy</button></div></div>`
+}
+for (const id of ['#chatsetup', '#chatsettings']) $(id).addEventListener('click', async e => {
+  const b = e.target.closest('[data-copy]')
+  if (!b) return
+  try {
+    await navigator.clipboard.writeText(b.dataset.copy)
+    toast('Copied')
+  } catch {
+    b.previousElementSibling?.select?.() // no clipboard access: select it to copy by hand
+    toast('Select and copy it')
+  }
+})
 
 // ---------- Calendars ----------
 // Google: two-way, through Google's sign-in. Anything else (Apple iCloud, Outlook, booking apps):
@@ -1109,6 +1151,10 @@ for (const id of ['#calsetup', '#calsettings']) $(id).addEventListener('click', 
     b.disabled = false
   }
 })
+$('#chatsgo').onclick = () => {
+  showTab('settings')
+  scrollTo(0, 0)
+}
 $('#caldone').onclick = () => {
   calStep = false
   showTab('schedule')

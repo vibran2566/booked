@@ -25,6 +25,7 @@ type Deps = {
   more: (ownerId: number, reqId: string) => Promise<object> // More times for a card, as on the glasses
   appt: (ownerId: number, action: string, b: object) => Promise<object> // the glasses' schedule actions: propose (ask to move), late
   setupDone: (biz: Biz) => Promise<void> // the bot's "You're all set" after the first save
+  bot: () => string // the bot's @username
 }
 
 const MIN = 60_000
@@ -213,6 +214,8 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, url: U
       google: !!biz.google,
       googleReady, // this server can connect Google Calendar
       ics: biz.ics ?? [],
+      // Customer messages: Telegram Business connected (and allowed to reply), or the booking link instead.
+      chats: { connected: !!biz.connId, canReply: biz.rights?.can_reply !== false, bot: deps.bot(), link: `https://t.me/${deps.bot()}?start=b${ownerId}` },
     })
   }
 
