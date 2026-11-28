@@ -292,7 +292,7 @@ async function setupDone(biz: Biz) {
         'Next: connect your customers, so their Telegram messages reach your glasses.',
         '1. Telegram → Settings → Telegram Business → Chatbots (needs Telegram Premium)',
         `2. Add @${botName}`,
-        '3. Under Exclude, pick "My contacts", so chats with family and friends stay private',
+        '3. Exclude "My contacts" to keep friends private',
         '',
         `No Premium? Share this link instead, and customers book through me: https://t.me/${botName}?start=b${biz.ownerId}`,
       ].join('\n')
