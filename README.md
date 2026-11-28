@@ -129,6 +129,15 @@ Booked stores customer first names, their messages, appointments and the owner's
 - The glasses app polls every 3 seconds; there are no push updates.
 - Without an OpenAI key, only English messages are read well.
 
+## What's next
+
+Booked is built Telegram-first; the next steps make the same glasses inbox cover every app a business takes bookings in:
+
+- **WhatsApp Business and Instagram DMs**, then SMS. The reader, free times, cards, undo and calendars stay as they are; each app is a new connector.
+- **Deposits and no-show protection**: a small deposit when booking, through Telegram Payments first.
+- **Filling cancelled slots**: offer a freed time to customers who asked for one near it.
+- **Alerts on the glasses while the app is closed**, as soon as Even Hub allows it.
+
 ## What existed before Nov 23
 
 Before the hackathon the repository held only the unmodified official Even Hub `evenhub-templates/minimal` starter (Vite, TypeScript, SDK, CLI, simulator, one "Hello from G2!" text container), plus the app.json version floors set to SDK 0.0.16, the name changed to "Booked", and `google-client.json` added to `.gitignore` (commits `d3fae08`, `e232bea`, `1a7db8a`, `51b194c`, 21–22 Nov). Everything from `d12d9c1` (23 Nov) on was built during the hackathon.
