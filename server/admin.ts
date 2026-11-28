@@ -120,8 +120,9 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, url: U
   const post = req.method === 'POST'
   if (path === '/admin') {
     const page = await readFile('web/admin.html')
-    // Framing only by Telegram Web, where the Mini App runs in an iframe.
-    return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'Content-Security-Policy': 'frame-ancestors https://web.telegram.org' }).end(page)
+    // Framing only by Telegram Web (the Mini App runs in an iframe there) and Booked's own phone
+    // screen in the Even app (served by this server, or by the Even app from 127.0.0.1).
+    return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'Content-Security-Policy': "frame-ancestors 'self' https://web.telegram.org http://127.0.0.1:* http://localhost:*" }).end(page)
   }
 
   // Opened as a Telegram Mini App: Telegram's signed user data is the sign-in.

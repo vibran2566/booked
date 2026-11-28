@@ -29,6 +29,7 @@
       .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
       .card h2 { margin: 0; font-size: 16px; }
       [hidden] { display: none !important; }
+      #dashframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: #111113; }
       .small { font-size: 14px; }
       p a { color: var(--accent); }
       a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -38,8 +39,6 @@
     <main>
       <h1>Booked</h1>
       <p>Answer customers and book appointments from your Even G2 glasses, without putting your tools down.</p>
-      <!-- Glasses linked: straight into the dashboard, signed in (src/main.ts sets the link). -->
-      <a class="btn primary" id="dash" href="/admin" target="_blank" rel="noopener" hidden>Open dashboard</a>
       <!-- Not linked yet: one way in. -->
       <section id="setup">
         <a class="btn primary" id="bot" href="https://t.me/bookedhelperbot?start=setup">Set up Booked</a>
@@ -51,6 +50,8 @@
       </section>
       <p><a href="/privacy">Privacy policy</a></p>
     </main>
+    <!-- Glasses linked: the dashboard, signed in, fills the phone screen (src/main.ts loads it). -->
+    <iframe id="dashframe" title="Booked dashboard" hidden></iframe>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

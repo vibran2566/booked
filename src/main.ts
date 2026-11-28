@@ -59,15 +59,20 @@ const stored = () => {
 }
 let token = new URLSearchParams(location.search).get('token') || (await bridge.getLocalStorage('booked_token')) || stored() || ''
 
-// The phone screen (index.html): linked glasses open the dashboard already signed in (the token
-// goes in the #hash, so it never reaches a server log); not linked yet, the one way is to set up.
+// The phone screen (index.html): linked glasses show the dashboard right there, signed in by
+// the glasses' token (in the #hash, so it never reaches a server log); an iframe, so the glasses
+// app keeps running in this page. Not linked yet: the setup screen.
 function phonePage() {
-  const dash = document.querySelector<HTMLAnchorElement>('#dash')
-  const setup = document.querySelector<HTMLElement>('#setup')
-  if (!dash || !setup) return
-  dash.hidden = !token
-  setup.hidden = !!token
-  if (token) dash.href = `${API}/admin#device=${encodeURIComponent(token)}`
+  const frame = document.querySelector<HTMLIFrameElement>('#dashframe')
+  const main = document.querySelector<HTMLElement>('main')
+  if (!frame || !main) return
+  const src = token ? `${API}/admin#device=${encodeURIComponent(token)}` : ''
+  if (frame.dataset.src !== src) {
+    frame.dataset.src = src
+    frame.src = src || 'about:blank'
+  }
+  frame.hidden = !token
+  main.hidden = !!token
 }
 phonePage()
 
@@ -217,7 +222,7 @@ function homeText(s: State): string {
 
 // A new owner: nothing else shows until the hours are saved in the dashboard; the bot in
 // Telegram walks them through it. The main loop re-checks every few seconds (a tap does too).
-const SETUP = 'Follow the instructions in Telegram'
+const SETUP = 'Follow the instructions in Telegram/dashboard'
 
 async function renderHome() {
   if (!state) return

@@ -1037,7 +1037,7 @@ const server = http.createServer(async (req, res) => {
   const t0 = Date.now()
   const path = (req.url ?? '').split('?')[0]
   if (path.startsWith('/api/') && !path.startsWith('/api/admin/'))
-    res.on('finish', () => (path === '/api/pair' && res.statusCode === 200 ? undefined : console.log(`[api] ${req.method} ${path} ${res.statusCode} ${Date.now() - t0}ms origin=${req.headers.origin ?? '-'}`)))
+    res.on('finish', () => (path === '/api/pair' && res.statusCode === 200 ? undefined : console.log(`[api] ${req.method} ${path} ${res.statusCode} ${Date.now() - t0}ms origin=${req.headers.origin ?? '-'} via=${req.headers['tailscale-funnel-request'] ? 'funnel' : req.headers['tailscale-user-login'] ? 'tailnet' : 'direct'}`)))
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type')
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
