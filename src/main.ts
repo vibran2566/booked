@@ -215,8 +215,8 @@ function homeText(s: State): string {
         : owed
       ? `Owe ${owed.name} a reply by ${owed.due} · tap to answer`
       : n
-        ? `${n} waiting · tap to answer · hold for menu`
-        : 'Tap or hold for menu'
+        ? `> ${n} waiting · tap to answer · hold for menu`
+        : 'Hold for menu'
   return `${status(s)}\n${fit(hint)}`
 }
 
