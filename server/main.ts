@@ -8,7 +8,7 @@ import { aiName } from './ai.ts'
 import { voiceReady, transcribe, punctuate, wav, silent, words, command, MAX_DICTATION, MAX_NOTE_S, MAX_NOTE_BYTES, type Command } from './voice.ts'
 import { say } from './i18n.ts'
 import { planRequest, card, cardText, cardName, timeRow } from './plan.ts'
-import { authUrl, finishAuth, googleReady, googleBusy, googleInsert, googleMove, googleDelete } from './google.ts'
+import { finishAuth, googleReady, googleBusy, googleInsert, googleMove, googleDelete } from './google.ts'
 import { icsBusy } from './ics.ts'
 import { admin, base, loginLink, readBody } from './admin.ts'
 import { limiter, newCode, offered } from './limits.ts'
@@ -269,18 +269,21 @@ function businessStatus(biz: Biz): string {
   return 'connected ✓'
 }
 
+// A checklist: what's done is ticked, what's left says exactly what to do. Calendars, breaks
+// and the rest live in the dashboard (the Open Booked button under this message).
 function setupText(biz: Biz): string {
+  const dash = miniApp() ? 'tap Open Booked below' : 'send /admin'
+  const glasses = Object.values(db.devices).includes(biz.ownerId)
   return [
-    `Booked setup for ${biz.name}`,
+    `Booked for ${biz.name}`,
     '',
-    `1. Telegram Business (needs Telegram Premium): ${businessStatus(biz)}`,
-    '   In Chatbots → Exclude, pick "My contacts" so chats with family and friends stay private.',
-    `   No Premium? Share this link and customers book through the bot: https://t.me/${botName}?start=b${biz.ownerId}`,
-    `2. Calendar: ${biz.google ? 'Google Calendar connected ✓' : googleReady ? `Booked keeps your calendar. To use Google Calendar instead, open:\n${authUrl(biz.ownerId)}` : 'Booked keeps your calendar.'}`,
-    '3. Glasses: open Booked on your G2 and send me the 6-digit code it shows.',
+    glasses ? '✓ Glasses linked' : '• Link your glasses: open Booked on your G2 and send me the 6-digit code it shows.',
+    biz.setupNeeded ? `• Set your hours, appointment length and prices: ${dash}.` : `✓ ${hoursText(biz.hours)}, ${biz.slotMin}-min appointments`,
+    biz.connId
+      ? `✓ Telegram chats: ${businessStatus(biz)}`
+      : `• Optional, to answer your Telegram chats (needs Premium): ${businessStatus(biz)}, then in Exclude pick "My contacts". No Premium? Customers can book through https://t.me/${botName}?start=b${biz.ownerId}`,
     '',
-    `Hours: ${hoursText(biz.hours)}, ${biz.slotMin}-min appointments. Change them in the dashboard: send /admin.`,
-    `Privacy: ${process.env.OPENAI_API_KEY ? 'customer messages are read by OpenAI to understand the times they ask for. ' : ''}Details: ${base()}/privacy`,
+    `Calendars, breaks and everything else: ${dash}. Privacy: ${base()}/privacy`,
   ].join('\n')
 }
 

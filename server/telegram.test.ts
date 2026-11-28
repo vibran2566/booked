@@ -68,6 +68,15 @@ describe('telegram', () => {
     await waitFor(() => calls('sendMessage', 900).some(m => /^Booked you /.test(m.text)), 8000)
   })
 
+  test('/start setup: a short checklist of what is left, nothing done yet', async () => {
+    await start({ ...empty() })
+    tg.message(911, '/start setup')
+    await waitFor(() => calls('sendMessage', 911).length === 1)
+    const text = calls('sendMessage', 911)[0].text
+    assert.match(text, /^Booked for U911\n\n• Link your glasses: .*\n• Set your hours, appointment length and prices: send \/admin\.\n• Optional, to answer your Telegram chats/s)
+    assert.doesNotMatch(text, /accounts\.google\.com/) // no raw Google sign-in link: Google connects from the dashboard
+  })
+
   test('a new owner who pairs their glasses gets the dashboard straight away, no /start needed', async () => {
     await start({ ...empty(), pairs: { p1: { code: '424242', expires: Date.now() + 10 * MIN } } })
     tg.message(910, '424242')

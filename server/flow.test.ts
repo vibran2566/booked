@@ -271,6 +271,11 @@ describe('setup first', () => {
       const saved = await s.api('/api/admin/settings', { method: 'POST', headers: { 'X-Booked-Session': 'sid' }, body: JSON.stringify({ name: 'Shop', slotMin: 30, week, info: 'Cut $30' }) })
       assert.equal(saved.status, 200)
       assert.equal(await state(), false)
+      // From Booked in the Even app: the glasses' link signs in to the dashboard; anything else doesn't.
+      const signIn = (token: string) => s.api('/api/admin/device', { method: 'POST', body: JSON.stringify({ token }) })
+      const { sid } = await (await signIn('dev')).json()
+      assert.equal((await s.api('/api/admin/state', { headers: { 'X-Booked-Session': sid } })).status, 200)
+      assert.equal((await signIn('nope')).status, 401)
     } finally {
       s.stop()
       tg.close()

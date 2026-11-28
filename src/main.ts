@@ -59,6 +59,18 @@ const stored = () => {
 }
 let token = new URLSearchParams(location.search).get('token') || (await bridge.getLocalStorage('booked_token')) || stored() || ''
 
+// The phone screen (index.html): linked glasses open the dashboard already signed in (the token
+// goes in the #hash, so it never reaches a server log); not linked yet, the one way is to set up.
+function phonePage() {
+  const dash = document.querySelector<HTMLAnchorElement>('#dash')
+  const setup = document.querySelector<HTMLElement>('#setup')
+  if (!dash || !setup) return
+  dash.hidden = !token
+  setup.hidden = !!token
+  if (token) dash.href = `${API}/admin#device=${encodeURIComponent(token)}`
+}
+phonePage()
+
 // A request that hangs (the phone lost its connection) gives up, so the app never waits
 // forever with every tap ignored. It fails like no connection (a TypeError).
 // No AbortSignal on the request: the Even app's WebView failed every request that had one.
@@ -368,6 +380,7 @@ async function pair() {
     const p = res?.ok ? await res.json() : {}
     if (p.token) {
       token = p.token
+      phonePage()
       await bridge.setLocalStorage('booked_token', token)
       try {
         localStorage.setItem('booked_token', token)
@@ -552,7 +565,10 @@ for (;;) {
       }
     }
   } catch (err) {
-    if ((err as Error).message === 'unlinked') token = ''
+    if ((err as Error).message === 'unlinked') {
+      token = ''
+      phonePage()
+    }
     else if (++fails >= 2 && screen === 'home') await renderHome() // shows "· offline"
     else if (screen === null) await show('home', { textObject: [text(1, 'status', 0, 96, 'Booked: server unreachable, retrying...', 1)] })
   }

@@ -136,6 +136,20 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, url: U
     return json(res, 200, { sid })
   }
 
+  // Opened from Booked in the Even app: the glasses' link to Booked signs the owner in, no
+  // Telegram round trip. It already allows everything the glasses do, so this adds no access.
+  if (path === '/api/admin/device' && post) {
+    const token = String((await readBody(req)).token ?? '')
+    const ownerId = Object.hasOwn(db.devices, token) ? db.devices[token] : undefined
+    if (!ownerId || !db.biz[ownerId]) return json(res, 401, { error: 'These glasses are no longer linked. Open Booked on your glasses to link them again.' })
+    dropExpired()
+    const sid = crypto.randomUUID()
+    db.sessions[sid] = { ownerId, expires: Date.now() + SESSION_MS }
+    save()
+    res.setHeader('Set-Cookie', cookie(sid, SESSION_MS / 1000))
+    return json(res, 200, { sid })
+  }
+
   // Exchanged by the page with a POST, so a link preview fetching the URL can't use it up.
   if (path === '/api/admin/login' && post) {
     const token = String((await readBody(req)).token)

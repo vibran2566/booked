@@ -1212,6 +1212,17 @@ const tgUi = TG && (() => {
 $('#retry').onclick = () => start()
 
 async function start() {
+  // From the Even app's "Open dashboard": the glasses' link signs in (kept out of the address bar and history).
+  const device = new URLSearchParams(location.hash.slice(1)).get('device')
+  if (device) {
+    history.replaceState(null, '', '/admin')
+    try {
+      SID = (await api('/api/admin/device', { token: device })).sid
+      sessionStorage.setItem('booked_sid', SID)
+    } catch (e) {
+      return signedOut(e.message)
+    }
+  }
   if (TG) {
     TG.ready()
     TG.expand()
