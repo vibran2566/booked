@@ -96,10 +96,14 @@ async function slotsFor(biz: Biz, when: When, moving?: Appt, text = '', skipReq?
   return { slots: pickSlots({ ...q, moving, text }), asked: askedTime(q) }
 }
 
-const upcoming = (ownerId: number, chatId: number) =>
-  booked(ownerId)
+// The customer's booking a message is about: one we asked them to move (their reply is about
+// that one, even with an earlier booking), else their next one.
+const upcoming = (ownerId: number, chatId: number) => {
+  const mine = booked(ownerId)
     .filter(a => a.chatId === chatId && a.end > Date.now())
-    .sort((a, b) => a.start - b.start)[0]
+    .sort((a, b) => a.start - b.start)
+  return mine.find(a => a.proposed && a.proposed.start > Date.now()) ?? mine[0]
+}
 
 // ---------- Incoming customer messages ----------
 

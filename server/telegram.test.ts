@@ -68,6 +68,20 @@ describe('telegram', () => {
     await waitFor(() => calls('sendMessage', 900).some(m => /^Booked you /.test(m.text)), 8000)
   })
 
+  test('a yes to a move is about the booking we asked to move, not their earlier one', async () => {
+    const at = (d: number, h: number) => new Date(inDays(d)).setHours(h, 0, 0, 0)
+    const appt = (id: string, start: number) => ({ id, ownerId: 5, chatId: 902, via: 'business', name: 'Maria', start, end: start + 45 * MIN, status: 'booked' })
+    const later = { ...appt('a2', at(4, 14)), proposed: { start: at(5, 13), at: Date.now() } }
+    await start({ ...empty(), biz: { 5: { ...owner, connId: 'c1' } }, devices: { dev: 5 }, appts: [appt('a1', at(1, 12)), later] })
+    tg.update({ business_message: biz(902, 41, 'yes') })
+    await waitFor(async () => (await cards())[0]?.options[0].label.endsWith('(they said yes)'))
+    const [card] = await cards()
+    assert.equal(card.options[0].id, `slot:${at(5, 13)}`)
+    assert.ok((await act(card.id, card.options[0].id)).pending)
+    await waitFor(() => calls('sendMessage', 902).some(m => /^Moved you /.test(m.text)), 8000)
+    assert.deepEqual(db().appts.map((a: any) => [a.id, a.start]), [['a1', at(1, 12)], ['a2', at(5, 13)]]) // the earlier one untouched
+  })
+
   test('/start setup: only the next step, linking the glasses', async () => {
     await start({ ...empty() })
     tg.message(911, '/start setup')
