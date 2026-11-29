@@ -14,9 +14,13 @@ Booked lets a barber answer "can I come tomorrow after 4?" from their Even G2 gl
 
 **How it works.** The owner adds the Booked bot to their Telegram Business account (or shares a booking link with the bot if they don't have Premium). When a customer writes, the Booked server reads the message with OpenAI, in any language, into what they want (book, move, cancel) and when, checks the owner's opening hours and breaks, Booked's calendar and any linked Google, Apple or Outlook calendar, and sends a card to the G2 glasses: the customer's message and the free times that fit, with "More times…" for others. One tap on the ring or temple replies to the customer in Telegram and books the time, after a 5-second undo window; any time other than the one they named is asked about first ("Does 6:15 work?"), and their "yes" is one more tap. Holding on a card answers by voice, sent word for word. From the glasses the owner can also browse the week, ask a customer to move, cancel, block a walk-in, or tell the next client they're running late. A dashboard, which opens as a Telegram Mini App and on the phone screen of the Even app, walks a new owner through hours, breaks, appointment length, connecting their customers and linking a calendar, and answers requests and adds bookings by hand.
 
+Customers need nothing new: they keep messaging the owner in Telegram as usual. Only the owner needs Telegram Premium for Business mode, and without it customers book through the owner's link instead. Built and tested on real Even G2 glasses with real Telegram accounts; the glasses view in the video is the Even Hub simulator running the same build, recorded alongside the real phone and synced in the edit.
+
+**Proof it works.** The AI reader passes 140 of 140 messages in the stress test with gpt-4.1-mini (6 languages, slang and typos, multi-message threads, moves and cancels, prompt injection), and the server has 77 end-to-end tests against a fake Telegram.
+
 Safety: the owner taps every reply; replies come from fixed templates or the owner's own words, so a message can't make Booked say anything else; the customer is told before the calendar changes; keys live only on the server.
 
-**Tracks.** 01 Messaging (Telegram Business read and write from the glasses) and 04 AI & Work (an AI message reader that turns customer texts into one-tap actions). Also aiming for Best Telegram integration: Business mode, a plain-bot booking link, and a Mini App dashboard with Telegram sign-in.
+**Tracks.** 01 Messaging (Telegram Business read and write from the glasses) and 04 AI & Work (an AI message reader that turns customer texts into one-tap actions). Also aiming for Best Telegram integration: replies go out from the owner's own account through Business mode; edited and deleted customer messages update the card; chats answered from the glasses are marked read; Booked warns when the bot isn't allowed to reply, and handles Telegram's 24-hour reply window (it still books, and tells the owner to text them); a plain-bot booking link with tap-a-time buttons for owners without Premium; and a Mini App dashboard with verified Telegram sign-in.
 
 ## Feature requests (5)
 
@@ -26,9 +30,9 @@ Safety: the owner taps every reply; replies come from fixed templates or the own
 4. **Telegram Bot API: let business bots message a customer with an upcoming appointment after 24 hours.** Business bots can only write in chats where the customer wrote in the last 24 hours (`BUSINESS_PEER_USAGE_MISSING`). That rules out appointment reminders and "the barber is running late" for a booking made two days ago. A limited allowance (e.g. a set number of messages per chat, or messages the business owner approved) would cover it.
 5. **Telegram Bot API: tell business bots which chats the owner excluded, and let them ask for more.** A bot can't tell whether a silent chat is excluded in the owner's Chatbots settings or just quiet, so it can't say "Maria's chat is excluded; include it to book her here". A field on `BusinessConnection` listing the access rules (all chats, contacts excluded, etc.) would let bots explain their own setup.
 
-## Video script (3:00)
+## Video script (3:00): the original plan
 
-Shot list with voice-over. Real Telegram accounts on two phones (owner and customer); the glasses view from the simulator or a G2 capture, cut in next to the shop shots.
+Kept for reference; the submitted video (1:53) follows the same story with screen recordings, simulator glasses footage and a voice-over instead of shop footage. Shot list with voice-over. Real Telegram accounts on two phones (owner and customer); the glasses view from the simulator or a G2 capture, cut in next to the shop shots.
 
 | Time | Picture | Voice-over / on screen |
 |---|---|---|
