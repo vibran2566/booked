@@ -2,6 +2,8 @@
 
 Booked lets a barber, trainer or tutor answer appointment requests from Telegram on Even Realities G2 glasses, without putting their tools down. A customer writes "any chance tomorrow after 4?" in any language; the glasses show the message with the free times that fit, and one tap books the time and replies to the customer.
 
+**Demo video (1:48):** https://youtu.be/RxWyJYbG8X4
+
 | Home | A request | Today's schedule |
 |---|---|---|
 | ![Home: who's in the chair, 7 requests waiting](docs/glasses-home.png) | ![Request card: Jordan asks for tomorrow at 4:45: book it, More times, then Busy, Remind me and Clear](docs/glasses-request.png) | ![Today: who's in the chair, the rest of the day and a break](docs/glasses-schedule.png) |
